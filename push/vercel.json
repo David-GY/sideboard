@@ -1,1 +1,8 @@
-{"functions":{"api/alerts.mjs":{"maxDuration":60}}}
+{
+  "functions":{
+    "api/alerts.mjs":{"maxDuration":60},
+    "api/clock.mjs":{"maxDuration":15},
+    "api/clock-consumer.mjs":{"maxDuration":60,"experimentalTriggers":[{"type":"queue/v2beta","topic":"sideboard-refresh-v1","retryAfterSeconds":60}]},
+    "api/gather.py":{"maxDuration":45,"includeFiles":"{collectors,jobs}/**/*.py"}
+  }
+}

@@ -376,14 +376,26 @@ function renderLeagues(){
 const renderPage=isLeaguePage?renderLeagues:render;
 renderPage();
 if(served){
+  async function readFeed(endpoint){
+    try{
+      const response=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+      if(!response.ok) return null;
+      const data=await response.json();
+      return Array.isArray(data.feeds)?data:null;
+    }catch{return null;}
+  }
   async function sync(){
     try {
       const endpoint=config.feeds?config.feeds+feedFile+'?v='+Math.floor(Date.now()/60000):
         (isLeaguePage?'/api/leagues':'/api/feeds');
-      const response=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(8000)});
-      if(!response.ok) throw new Error('Feed request failed');
-      const data=await response.json();
-      if(!Array.isArray(data.feeds)) throw new Error('Feed response unavailable');
+      let data=await readFeed(endpoint);
+      if(config.feeds&&config.push&&(!data||Date.now()-Date.parse(data.generatedAt)>8*60000)){
+        const clock=new URL('clock',config.push);
+        clock.searchParams.set('action',isLeaguePage?'leagues':'watchlist');
+        const backup=await readFeed(clock);
+        if(backup&&(!data||Date.parse(backup.generatedAt)>Date.parse(data.generatedAt))) data=backup;
+      }
+      if(!data) throw new Error('Feed response unavailable');
       feeds=data.feeds;
       connection=config.feeds&&Date.now()-Date.parse(data.generatedAt)>30*60000?'offline':'online';
       if(config.feeds){try { localStorage.setItem(feedKey,JSON.stringify(feeds)); } catch {}}

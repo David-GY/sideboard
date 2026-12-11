@@ -43,7 +43,7 @@ async function send(device, event) {
   const payload = JSON.stringify({title:event.title,body:event.body,tag:event.id,page:event.page});
   try {
     await webpush.sendNotification(device.subscription,payload,{
-      TTL:Math.min(900,Math.max(60,event.ttl||600)),urgency:'high',timeout:7000,
+      TTL:Math.min(900,Math.max(60,event.ttl||600)),urgency:'high',topic:event.id,timeout:7000,
     });
     return {state:'sent'};
   } catch (error) {
