@@ -304,6 +304,10 @@ function displayStats(panel,row,data={},message=''){
   }
 }
 async function readStats(row,panel){
+  if(panel.statsData?.status==='final'){
+    displayStats(panel,row,panel.statsData);
+    return;
+  }
   const request=statsRequest(row);
   if(scheduledRow(row)&&!startedRow(row)){
     displayStats(panel,row,{},'Event stats will appear when the source publishes them.');
