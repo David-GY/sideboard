@@ -1,0 +1,377 @@
+"""Published live statuses and schedules for Sideboard's Leagues page."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+import json
+import re
+from urllib.parse import urljoin, urlsplit
+
+from sideboard_sources import (
+    CLIMB, ISU, PHT, SKATE_EVENT_PATH, SKATE_SITE, VLR, card, get, grade, html,
+    link, match_text, next_stream, records_with, riot, stamp,
+)
+
+NBA_SCORE = 'https://www.espn.com/nba/scoreboard'
+CHESS = 'https://lichess.org/broadcast'
+ONLINE_CHESS = 'https://www.chess.com/article/view/broadcasts'
+GEO = 'https://www.geoguessr.com/world-championship'
+UA_SCHEDULE = 'https://uaap.org/schedule'
+UA_STATS = 'https://uaap.livestats.ph'
+ATENEO = re.compile(r'\b(?:ateneo|admu|blue eagles)\b',re.I)
+
+def event(status, title, detail, url, *, start=None, day=None, last=None, score=''):
+    return {
+        'status':status, 'title':title, 'detail':detail, 'url':url, 'score':score,
+        'start':start.isoformat() if start else None,
+        'day':(start.date() if start else day).isoformat() if start or day else None,
+        'last':last.isoformat() if last else None,
+    }
+
+def visible(rows, now, limit=18):
+    live = [r for r in rows if r['status']=='live']
+    future = [r for r in rows if r['status']!='live' and
+              (not r['day'] or (r['last'] or r['day'])>=now.date().isoformat())]
+    return live[:24]+sorted(future,key=lambda r:(r['day'] or '',r['start'] or ''))[:limit]
+
+def nba_live(now):
+    # ESPN groups games by the US league date, which can be a day behind
+    # Manila. Include both dates plus the next US slate.
+    league_days = [now.date()+timedelta(days=delta) for delta in (-1,0,1)]
+    def read(day):
+        url = 'https://cdn.espn.com/core/nba/scoreboard?xhr=1&date='+day.strftime('%Y%m%d')
+        return json.loads(get(url))['content']['sbData']['events']
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        batches = list(pool.map(read,league_days))
+    out = {}
+    for game in (g for batch in batches for g in batch):
+        start = stamp(game['date'])
+        state = game['status']['type']
+        url = next((x['href'] for x in game.get('links',[]) if 'summary' in x.get('rel',[])),
+                   f"https://www.espn.com/nba/game/_/gameId/{game['id']}")
+        if state['state']=='in' and -timedelta(minutes=30)<=now-start<=timedelta(hours=7):
+            scores = ' · '.join(f"{x['team']['abbreviation']} {x['score']}" for x in
+                                game['competitions'][0]['competitors'] if x.get('score') is not None)
+            out[game['id']] = event('live',game['name'],state.get('shortDetail','In progress'),url,start=start,score=scores)
+        elif state['state']=='pre':
+            out[game['id']] = event('scheduled',game['name'],'NBA',url,start=start)
+    return visible(out.values(),now)
+
+def valorant_live(now):
+    url = VLR+'/matches/'
+    doc = html(url)
+    tiles = list(doc.find('a','match-item'))
+    if not tiles:
+        raise ValueError('VLR match listing unavailable')
+    rows = []
+    day = None
+    # VLR's listing date and clock have a site-configured zone. Only use the
+    # explicit LIVE marker here; the linked page provides fixture times.
+    for node in doc.find():
+        if 'wf-label' in node.attrs.get('class','').split():
+            match = re.search(r'([A-Z][a-z]+ \d{1,2}, 20\d{2})',node.text())
+            if match:
+                day = datetime.strptime(match[1],'%B %d, %Y').date()
+        if node.tag!='a' or 'match-item' not in node.attrs.get('class','').split():
+            continue
+        teams = [n.text() for n in node.find(cls='match-item-vs-team-name')]
+        if len(teams)!=2:
+            continue
+        status = match_text(node,'ml-status').upper()
+        if status=='LIVE' and day and abs((day-now.date()).days)<=1:
+            scores = [n.text() for n in node.find(cls='match-item-vs-team-score')]
+            rows.append(event('live',' vs '.join(teams),match_text(node,'match-item-event'),
+                              urljoin(VLR,link(node)),score='–'.join(scores)))
+        elif status=='UPCOMING' and day and day>=now.date():
+            rows.append(event('scheduled',' vs '.join(teams),match_text(node,'match-item-event'),
+                              urljoin(VLR,link(node)),day=day))
+    return visible(rows,now,8)
+
+MAJOR_LOL = {'lck','lck_cup','lpl','lec','lcs','lta_n','lta_s','lcp','cblol','worlds','msi','first_stand'}
+def lol_live(now):
+    leagues = [x['id'] for x in riot('getLeagues')['leagues'] if x['slug'] in MAJOR_LOL]
+    if not leagues:
+        raise ValueError('LoL Esports league list unavailable')
+    batch = riot('getSchedule','&leagueId='+','.join(leagues))['schedule']['events']
+    rows = []
+    for game in batch:
+        match = game.get('match') or {}
+        if len(match.get('teams',[]))!=2:
+            continue
+        start = stamp(game['startTime'])
+        state = game['state']
+        if state=='inProgress' and not -timedelta(minutes=30)<=now-start<=timedelta(hours=8):
+            continue
+        if state not in ('inProgress','unstarted'):
+            continue
+        names = ' vs '.join(team['name'] for team in match['teams'])
+        league = game['league']
+        detail = league['name']+' · '+game['blockName']
+        rows.append(event('live' if state=='inProgress' else 'scheduled',names,detail,
+                          'https://lolesports.com/en-US/leagues/'+league['slug'],start=start))
+    return visible(rows,now,10)
+
+def chess_live(now):
+    data = json.loads(get('https://lichess.org/api/broadcast/top'))
+    if not isinstance(data.get('active'),list):
+        raise ValueError('Lichess Broadcast data unavailable')
+    rows = []
+    for stream in data['active']+data.get('upcoming',[]):
+        tour, rnd = stream['tour'], stream.get('round') or {}
+        if tour.get('tier',0)<4 or rnd.get('finished'):
+            continue
+        moment = rnd.get('startsAt')
+        start = datetime.fromtimestamp(moment/1000,PHT) if moment else None
+        live = rnd.get('ongoing') and (not start or now-start<=timedelta(hours=12))
+        if not live and (not start or start<now):
+            continue
+        rows.append(event('live' if live else 'scheduled',tour['name'],rnd.get('name','Featured broadcast'),
+                          rnd.get('url') or tour['url'],start=start))
+    return visible(rows,now,8)
+
+def chess_online(now):
+    raw = get(ONLINE_CHESS)
+    titles = r'Titled Tuesday|Speed Chess Championship|Champions Chess Tour|Chess\.com Open|Global Championship'
+    rows = []
+    for match in re.finditer(r'\["([^"\n]{1,150})","(20\d\d-[^"]+Z)",(\d+)\s*,',raw):
+        name, when = match.groups()[:2]
+        if not re.search(titles,name,re.I):
+            continue
+        start = stamp(when)
+        rows.append(event('scheduled',name,'Chess.com broadcast schedule',ONLINE_CHESS,start=start))
+    if not rows:
+        raise ValueError('Featured online chess broadcast schedule unavailable')
+    return visible(rows,now,5)
+
+def geoguessr_live(now):
+    # The public page embeds match records for the official World League.
+    # Read data fields only; never execute the hydration script.
+    def region(name):
+        url = GEO if name=='Apac' else GEO+'?region='+name
+        raw = get(url)
+        rows = []
+        for match in re.finditer(r'\{id:"[0-9a-f-]+",stageId:"[0-9a-f-]+",section:[^{}]*?startDate:"([^"]+)"[^{}]*?isDone:(![01]),isWalkover:(![01]),hasStarted:(![01]),region:"([^"]+)"\}',raw):
+            start = stamp(match[1])
+            if match[2]!='!1' or match[3]!='!1':
+                continue
+            state = 'live' if match[4]=='!0' and -timedelta(minutes=30)<=now-start<=timedelta(hours=5) else 'scheduled'
+            if state=='scheduled' and start<now:
+                continue
+            label = {'Apac':'APAC','Emea':'EMEA','Americas':'Americas'}.get(match[5],match[5])
+            rows.append(event(state,'World League · '+label,'Official GeoGuessr competition',url,start=start))
+        recognized = bool(re.search(r'startDate:"20\d{2}-.*?hasStarted:',raw))
+        return recognized, rows
+    recognized, rows = region('Apac')
+    if not recognized:
+        raise ValueError('GeoGuessr official match schedule unavailable')
+    # The official page includes records for all published regions.
+    unique = {(r['title'],r['start'],r['status']):r for r in rows}
+    return visible(unique.values(),now,8)
+
+def boulder_calendar(now):
+    url = CLIMB+'/'
+    doc = html(url)
+    stream = next_stream(doc)
+    rows = {}
+    for item in records_with(stream,'type'):
+        if item.get('entityCode')!='event':
+            continue
+        fields = item.get('fields') or {}
+        name = fields.get('headline','')
+        if not ('World Climbing Series' in name or 'World Climbing Championship' in name):
+            continue
+        if not any(t.get('slug')=='boulder' for t in item.get('tags',[])):
+            continue
+        opening = stamp(fields['dateFrom'])
+        close = stamp(fields['dateTo'])
+        if close<now:
+            continue
+        href = item.get('url') or fields.get('eventVideoPageUrl') or url
+        day = date.fromisoformat(fields['localStartDate'])
+        last = max(close.date(),date.fromisoformat(fields['localEndDate']))
+        rows[name] = event('window' if opening<=now<=close else 'scheduled',name,
+                           fields.get('venue','')+' · Boulder competition window',href,day=day,last=last)
+    if not rows:
+        # Calendar article may be published before the homepage cards.
+        from sideboard_sources import climb_schedule
+        for row in climb_schedule(now):
+            rows[row['title']] = event('scheduled',row['title'],row['detail'],row['url'],
+                                      day=date.fromisoformat(row['date']),
+                                      last=date.fromisoformat(row.get('until',row['date'])))
+    return visible(rows.values(),now,6)
+
+def skating_women(now):
+    calendar = SKATE_SITE+'/en/figure-skating/events/'
+    doc = html(calendar)
+    rows, upcoming = [], []
+    for box in doc.find(cls='events-box'):
+        title = next((n.text() for n in box.find('h3')), '')
+        if not any(x in title for x in ('Grand Prix','Championships','Team Trophy')) or 'Junior' in title:
+            continue
+        href = next((urljoin(SKATE_SITE,link(a)) for a in box.find('a') if link(a).startswith(SKATE_EVENT_PATH)),None)
+        date_label = next((n.text() for n in box.find('h5')),'')
+        dates = re.fullmatch(r'(\d\d)\.(\d\d)-(\d\d)\.(\d\d),\s*(20\d\d)',date_label)
+        if dates and href:
+            d1,m1,d2,m2,year = map(int,dates.groups())
+            first = date(year-(m1>m2),m1,d1)
+            last = date(year,m2,d2)
+            if last>=now.date()-timedelta(days=1):
+                upcoming.append((first,last,title,href))
+    if not upcoming:
+        raise ValueError('ISU figure skating calendar unavailable')
+
+    def sessions(item):
+        first,last,title,href = item
+        fallback = event('window' if first<=now.date()<=last else 'scheduled',title,
+                         'Event dates · Women’s session times may be pending',href,day=first,last=last)
+        if first>now.date()+timedelta(days=14):
+            return [fallback]
+        try:
+            page = html(href)
+            url = next((link(x) for x in page.find('a') if urlsplit(link(x)).hostname=='results.isu.org'
+                        and '/results/season' in link(x)),None)
+            if not url:
+                return [fallback]
+            results = html(url)
+        except (OSError,ValueError):
+            return [fallback]
+        offset = re.search(r'Local Time, UTC\s*([+−-]\d\d:\d\d)',results.text())
+        if not offset:
+            return [fallback]
+        tz = offset[1].replace('−','-')
+        day = None
+        found = []
+        for row in results.find('tr'):
+            cells = [c.text() for c in row.cells()]
+            if len(cells)!=4:
+                continue
+            if re.fullmatch(r'\d\d\.\d\d\.20\d\d',cells[0]):
+                day = datetime.strptime(cells[0],'%d.%m.%Y').date()
+            if day and cells[2]=='Women' and re.fullmatch(r'\d\d:\d\d:\d\d',cells[1]):
+                start = stamp(f'{day.isoformat()}T{cells[1]}{tz}')
+                if start.date()>=now.date():
+                    segment = next((urljoin(url,link(a)) for a in row.find('a') if link(a)),url)
+                    found.append(event('scheduled',title+' · '+cells[3],'Women’s singles · Scheduled session',segment,start=start))
+        return found or [fallback]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for batch in pool.map(sessions,sorted(upcoming)[:6]):
+            rows.extend(batch)
+    return visible(rows,now,8)
+
+def ua_schedule(now):
+    rows = []
+    for game in json.loads(get('https://uaap.org/api/schedule/list_sport')):
+        day = date.fromisoformat(game['date'])
+        if day<now.date():
+            continue
+        when = game.get('time')
+        start = stamp(f'{day.isoformat()}T{when}+08:00') if when else None
+        people = game.get('participants') or []
+        if isinstance(people,dict):
+            people = [people.get('light',''),people.get('dark','')]
+        is_ateneo = any(ATENEO.search(str(name)) for name in people) or bool(ATENEO.search(game['title']))
+        url = urljoin(UA_SCHEDULE,'/stats/'+game['stats_link']) if game.get('stats_link') else UA_SCHEDULE
+        rows.append((is_ateneo,event('scheduled',game['title'],f"{game['sport']} · {game['location']}",url,start=start,day=day)))
+    return rows
+
+def ua_scoreboards():
+    initial = html(UA_STATS+'/')
+    pages = set()
+    for a in initial.find('a'):
+        path = link(a)
+        if re.fullmatch(r'/tournaments/uaap-season-\d+-[a-z0-9-]+',path):
+            pages.add(path)
+    if not pages:
+        raise ValueError('UAAP basketball scoreboard unavailable')
+    season = max(int(path.split('-')[2]) for path in pages)
+    active = sorted(path for path in pages if int(path.split('-')[2])==season)
+    def rounds(path):
+        board = html(UA_STATS+path)
+        games = []
+        label = path.split('-')[3:]
+        sport = ' '.join(label).replace('women s',"women’s").replace('men s',"men’s").title()
+        for a in board.find('a','schedule-box'):
+            players = list(a.find(cls='scheduled-team'))
+            if len(players)!=2:
+                continue
+            names = [match_text(p,'team') for p in players]
+            scores = [p.text().removeprefix(name).strip() for p,name in zip(players,names)]
+            url = urljoin(UA_STATS,link(a))
+            state = match_text(a,'schedule-details').lower()
+            if state in ('live','final') and all(re.fullmatch(r'\d+',s) for s in scores):
+                games.append((names,scores,sport,state,url,match_text(a,'live-details')))
+        return games
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return [item for board in pool.map(rounds,active) for item in board]
+
+def uaap_live(now):
+    return [event('live',' vs '.join(names),sport+' · '+clock,url,score='–'.join(scores))
+            for names,scores,sport,state,url,clock in ua_scoreboards() if state=='live']
+
+def uaap_calendar(now):
+    return visible([game for _,game in ua_schedule(now)],now,12)
+
+def ateneo_schedule(now):
+    return grade([card('ateneo','upcoming',date.fromisoformat(game['day']),game['title'],game['detail'],game['url'],
+                       'See schedule' if not game['start'] else '',note='UAAP schedule',
+                       start=stamp(game['start']) if game['start'] else None)
+                  for tagged,game in ua_schedule(now) if tagged],now)
+
+def ateneo_scores(now):
+    results = []
+    by_sport = {}
+    for names,scores,sport,state,url,_ in ua_scoreboards():
+        if state!='final' or not any(ATENEO.search(n) for n in names):
+            continue
+        count = by_sport.get(sport,0)
+        if count>=4:
+            continue
+        by_sport[sport] = count+1
+        # The league scoreboard omits dates for many final scores.
+        results.append({'ids':['ateneo'],'view':'result','date':'','title':' vs '.join(names),
+                        'detail':sport+' · UAAP', 'url':url,'value':'–'.join(scores),
+                        'note':'Final · Date not published'})
+    return results
+
+WNCAA = 'https://wncaaph.com/competition'
+
+def saint_jude_wncaa(now):
+    # Read the same public competition catalog used by the WNCAA site.
+    # Discover its anonymous web-client credential from its published bundle.
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
+    doc = html(WNCAA)
+    bundle = next((s.attrs['src'] for s in doc.find('script')
+                   if s.attrs.get('src','').startswith('/assets/index-')),None)
+    if not bundle:
+        raise ValueError('WNCAA competition catalog not found')
+    public = re.search(r'`(https://[a-z0-9]+\.supabase\.co)`,`(eyJ[A-Za-z0-9_.-]+)`',get(urljoin(WNCAA,bundle)))
+    if not public:
+        raise ValueError('WNCAA public data configuration not found')
+    base, key = public.groups()
+
+    def catalog(table, params):
+        request = Request(base+'/rest/v1/'+table+'?'+urlencode(params),
+                          headers={'apikey':key,'Authorization':'Bearer '+key,'User-Agent':'Sideboard/1.1'})
+        with urlopen(request,timeout=12) as response:
+            return json.loads(response.read(2_000_000))
+
+    season = catalog('seasons',{'select':'id','is_current':'eq.true','limit':1})[0]['id']
+    school = catalog('schools',{'select':'id','short':'eq.SJCS','limit':1})[0]['id']
+    select = ('scheduled_at,status,venue,division,home_score,away_score,sport:sports(name),'
+              'home:schools!schedules_home_school_id_fkey(short),away:schools!schedules_away_school_id_fkey(short)')
+    matches = catalog('schedules',{'select':select,'season_id':f'eq.{season}',
+                                   'or':f'(home_school_id.eq.{school},away_school_id.eq.{school})',
+                                   'order':'scheduled_at.desc','limit':120})
+    rows = []
+    for match in matches:
+        if not match.get('scheduled_at') or not match.get('home') or not match.get('away'):
+            continue
+        start = stamp(match['scheduled_at'])
+        title = match['home']['short']+' vs '+match['away']['short']
+        detail = 'WNCAA · '+match['sport']['name']+' · '+match['division']
+        if match['status']=='completed' and all(match.get(k) is not None for k in ('home_score','away_score')):
+            score = f"{match['home_score']}–{match['away_score']}"
+            rows.append(card('saintjude','result',start.date(),title,detail,WNCAA,score,'Final · home–away'))
+        elif match['status']=='upcoming' and start>=now:
+            rows.append(card('saintjude','upcoming',start.date(),title,detail,WNCAA,
+                             note=match.get('venue') or 'WNCAA schedule',start=start))
+    return grade(rows,now)

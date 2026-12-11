@@ -1,0 +1,49 @@
+name: Sports feeds and alerts
+
+on:
+  schedule:
+    - cron: '2,7,12,17,22,27,32,37,42,47,52,57 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sideboard-sports-feeds
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Load feed branch
+        shell: bash
+        run: |
+          git config user.name "Sideboard feed bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin feeds >/dev/null; then
+            git fetch --depth=1 origin feeds
+            git worktree add --detach "$RUNNER_TEMP/feed-state" FETCH_HEAD
+          else
+            git worktree add --detach "$RUNNER_TEMP/feed-state" HEAD
+            git -C "$RUNNER_TEMP/feed-state" switch --orphan initial-feeds
+          fi
+      - name: Fetch sport sources and deliver due alerts
+        env:
+          SIDEB_PUSH_ENDPOINT: ${{ vars.SIDEBOARD_PUSH_ENDPOINT }}
+          SIDEB_JOB_TOKEN: ${{ secrets.SIDEBOARD_JOB_TOKEN }}
+        run: python -B jobs/refresh.py --state "$RUNNER_TEMP/feed-state"
+      - name: Publish fresh snapshots
+        working-directory: ${{ runner.temp }}/feed-state
+        shell: bash
+        run: |
+          git add watchlist.json leagues.json source-state.json alert-state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh public sports snapshots"
+            git push origin HEAD:refs/heads/feeds
+          fi

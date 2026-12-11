@@ -1,0 +1,485 @@
+"""Source adapters for the local Sideboard app."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+from html.parser import HTMLParser
+import json
+import re
+from urllib.parse import quote, urlencode, urljoin, urlsplit
+from urllib.request import Request, urlopen
+
+PHT = timezone(timedelta(hours=8))
+NBA = 'https://www.espn.com/nba/team/schedule/_/name/gs'
+VLR = 'https://www.vlr.gg'
+F1 = 'https://www.formula1.com'
+JOLPI = 'https://api.jolpi.ca/ergast/f1'
+CLIMB = 'https://www.worldclimbing.com'
+ISU = 'https://results.isu.org'
+BIO = ISU + '/bios/isufs00111516.htm'
+AMI = 'isufs00111516.htm'
+MONTHS = {datetime(2000, month, 1).strftime('%b').lower():month for month in range(1,13)}
+
+def get(url):
+    request = Request(url, headers={'User-Agent':'Sideboard/1.1', 'Accept':'*/*'})
+    with urlopen(request, timeout=12) as response:
+        payload = response.read(12_000_001)
+        if len(payload) > 12_000_000:
+            raise ValueError('Source response exceeds size limit')
+        return payload.decode(response.headers.get_content_charset() or 'utf-8', errors='replace')
+
+class Node:
+    def __init__(self, tag='', attrs=()):
+        self.tag = tag
+        self.attrs = dict(attrs)
+        self.parts = []
+
+    def find(self, tag=None, cls=None):
+        for part in self.parts:
+            if isinstance(part, Node):
+                if (tag is None or part.tag == tag) and (cls is None or cls in part.attrs.get('class','').split()):
+                    yield part
+                yield from part.find(tag, cls)
+
+    def raw(self):
+        return ''.join(part if isinstance(part, str) else part.raw() for part in self.parts)
+
+    def text(self):
+        return ' '.join(self.raw().split())
+
+    def cells(self):
+        return [part for part in self.parts if isinstance(part, Node) and part.tag in ('td','th')]
+
+class Document(HTMLParser):
+    void = set('area base br col embed hr img input link meta param source track wbr'.split())
+
+    def __init__(self, source):
+        super().__init__()
+        self.root = Node()
+        self.stack = [self.root]
+        self.feed(source)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('td','th') and self.stack[-1].tag in ('td','th'):
+            self.stack.pop()
+        node = Node(tag, attrs)
+        self.stack[-1].parts.append(node)
+        if tag not in self.void:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.void:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack)-1, 0, -1):
+            if self.stack[i].tag == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, data):
+        self.stack[-1].parts.append(data)
+
+def html(url):
+    return Document(get(url)).root
+
+def link(node):
+    return node.attrs.get('href') or ''
+
+def match_text(node, cls):
+    return next((n.text() for n in node.find(cls=cls)), '')
+
+def stamp(value):
+    dt = datetime.fromisoformat(value.replace('Z','+00:00'))
+    if dt.tzinfo is None:
+        raise ValueError('Missing source timezone')
+    return dt.astimezone(PHT)
+
+def card(ids, view, day, title, detail, url, value='', note='', start=None, until=None):
+    if isinstance(ids, str):
+        ids = [ids]
+    row = dict(ids=ids, view=view, date=day.isoformat(), title=title[:180],
+               detail=detail[:220], url=url, value=value[:55], note=note[:100])
+    if start:
+        row['start'] = start.isoformat()
+    if until:
+        row['until'] = until.isoformat()
+    return row
+
+def next_stream(doc):
+    decoder = json.JSONDecoder()
+    chunks = []
+    for script in doc.find('script'):
+        source = script.raw()
+        marker = 'self.__next_f.push([1,'
+        if source.startswith(marker):
+            try:
+                chunks.append(decoder.raw_decode(source[len(marker):])[0])
+            except ValueError:
+                continue
+    return ''.join(chunks)
+
+def records_with(source, marker):
+    decoder = json.JSONDecoder()
+    for item in re.finditer(re.escape('{"' + marker + '":'), source):
+        try:
+            value, _ = decoder.raw_decode(source[item.start():])
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            yield value
+
+def grade(rows, now, result_limit=12, upcoming_limit=14):
+    recent = sorted((r for r in rows if r['view']=='result' and r['date']<=now.date().isoformat()),
+                    key=lambda r:(r['date'],r.get('start','')), reverse=True)[:result_limit]
+    future = sorted((r for r in rows if r['view']=='upcoming' and
+                    (r.get('until',r['date'])>=now.date().isoformat())),
+                    key=lambda r:(r['date'],r.get('start','')))[:upcoming_limit]
+    return recent+future
+
+def warriors(now):
+    season = now.year + (now.month>=8)
+    url = f'{NBA}/season/{season}'
+    doc = html(url)
+    data = '\n'.join(n.raw() for n in doc.find('script'))
+    rows = []
+    seen = set()
+    for game in records_with(data,'date'):
+        if not isinstance(game.get('date'),dict) or 'opponent' not in game:
+            continue
+        tip = stamp(game['date']['date'])
+        game_time = game['time']
+        game_url = game_time.get('link') or url
+        if game_url in seen:
+            continue
+        seen.add(game_url)
+        opponent = game['opponent']
+        title = 'Warriors '+('at' if opponent.get('homeAwaySymbol')=='@' else 'vs')+' '+opponent['displayName']
+        detail = 'NBA · '+game['seasonType']['name']
+        result = game.get('result') or {}
+        if game['status'].get('completed') and result.get('currentTeamScore') is not None:
+            score = f"{result['winLossSymbol']} {result['currentTeamScore']}–{result['opponentTeamScore']}"
+            rows.append(card('gsw','result',tip.date(),title,detail,game_url,score,game['status']['description']))
+        elif game_time.get('tbd') or game['date'].get('isTimeTBD'):
+            rows.append(card('gsw','upcoming',tip.date(),title,detail,game_url,'Time TBA','ESPN schedule'))
+        elif game['status']['state']=='pre':
+            rows.append(card('gsw','upcoming',tip.date(),title,detail,game_url,note='Tipoff (PHT)',start=tip))
+    if not rows:
+        raise ValueError('No Warriors fixtures in source response')
+    return grade(rows,now)
+
+VAL_TEAMS = {'sen':'2/sentinels','prx':'624/paper-rex','t1val':'14/t1','secret':'6199/team-secret'}
+VAL_TAGS = {'SEN':'sen','PRX':'prx','T1':'t1val','TS':'secret'}
+
+def vlr_start(url):
+    page = html(url)
+    for node in page.find(cls='moment-tz-convert'):
+        if node.attrs.get('data-moment-format')!='h:mm A z':
+            continue
+        for key in ('data-utc-ts','data-timestamp'):
+            value = node.attrs.get(key)
+            if value:
+                if value.isdigit():
+                    utc = datetime.fromtimestamp(int(value),timezone.utc)
+                else:
+                    dt = datetime.fromisoformat(value)
+                    utc = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                display = re.fullmatch(r'(\d{1,2}:\d\d [AP]M) ([A-Z]+)',node.text())
+                offsets = {'UTC':0,'GMT':0,'PST':-8,'PDT':-7,'EST':-5,'EDT':-4,'PHT':8}
+                if display and display[2] in offsets:
+                    wall = utc.astimezone(timezone(timedelta(hours=offsets[display[2]])))
+                    if wall.strftime('%I:%M %p').lstrip('0')!=display[1]:
+                        return None
+                return utc.astimezone(PHT)
+    return None
+
+def valorant(now, team):
+    url = f'{VLR}/team/{VAL_TEAMS[team]}'
+    doc = html(url)
+    matches = list(doc.find('a','m-item'))
+    if not any('team-header' in n.attrs.get('class','') for n in doc.find('div')) or not matches:
+        raise ValueError('VLR team match listing unavailable')
+    rows, upcoming = [], []
+    def upcoming_card(item):
+        when, ids, title, event, match_url = item
+        try:
+            start = vlr_start(match_url)
+        except (OSError, ValueError):
+            start = None
+        if start:
+            row = card(ids,'upcoming',start.date(),title,event,match_url,note='Scheduled start (PHT)',start=start)
+        else:
+            row = card(ids,'upcoming',when,title,event,match_url,'See source','VLR-listed date')
+        row['key'] = urlsplit(match_url).path.split('/')[1]
+        return row
+    for tile in matches:
+        names = [n.text() for n in tile.find(cls='m-item-team-name')]
+        tags = [n.text() for n in tile.find(cls='m-item-team-tag')]
+        ids = sorted({VAL_TAGS[t] for t in tags if t in VAL_TAGS})
+        raw_date = match_text(tile,'m-item-date')
+        match_day = re.search(r'\d{4}/\d{2}/\d{2}',raw_date)
+        score_node = next(tile.find(cls='m-item-result'),None)
+        match_url = urljoin(VLR,link(tile))
+        if len(names)!=2 or len(tags)!=2 or team not in ids or not match_day or score_node is None:
+            continue
+        when = date.fromisoformat(match_day[0].replace('/','-'))
+        event = match_text(tile,'m-item-event')
+        title = ' vs '.join(names)
+        score = re.fullmatch(r'(\d+)\s*:\s*(\d+)',score_node.text())
+        if score:
+            value = f'{tags[0]} {score[1]}–{score[2]} {tags[1]}'
+            row = card(ids,'result',when,title,event,match_url,value,'Final · VLR date')
+            row['key'] = urlsplit(match_url).path.split('/')[1]
+            rows.append(row)
+        elif 'mod-tbd' in score_node.attrs.get('class','').split() and when>=now.date()-timedelta(days=1):
+            upcoming.append((when,ids,title,event,match_url))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows.extend(pool.map(upcoming_card,upcoming[:5]))
+    if not rows:
+        raise ValueError('VLR team rows could not be read')
+    return grade(rows,now,result_limit=8,upcoming_limit=5)
+
+def f1_results(now):
+    url = f'{JOLPI}/{now.year}/drivers/hamilton/results/?limit=40'
+    races = json.loads(get(url))['MRData']['RaceTable']['Races']
+    if not races and now.month<=4:
+        races = json.loads(get(f'{JOLPI}/{now.year-1}/drivers/hamilton/results/?limit=40'))['MRData']['RaceTable']['Races']
+    if not races:
+        raise ValueError('No Hamilton results returned')
+    rows = []
+    for race in races:
+        result = race['Results'][0]
+        value = ('P'+result['position'] if result['positionText'].isdigit()
+                 else result.get('status','Unclassified'))
+        rows.append(card('lewis','result',date.fromisoformat(race['date']),race['raceName'],
+                         result['Constructor']['name']+' · '+race['Circuit']['circuitName'],
+                         race['url'],value,result['points']+' championship points'))
+    return grade(rows,now)
+
+def published_range(value, year, default_month=None):
+    value = value.replace('–','-').replace('—','-').strip()
+    found = re.fullmatch(r'(\d{1,2})(?:\s+([A-Za-z]+))?(?:\s*-\s*(\d{1,2})(?:\s+([A-Za-z]+))?)?', value)
+    if not found:
+        return None
+    d1,m1,d2,m2 = found.groups()
+    first_month = MONTHS[(m1 or m2)[:3].lower()] if m1 or m2 else default_month
+    last_month = MONTHS[m2[:3].lower()] if m2 else first_month
+    if not first_month:
+        return None
+    return date(year,first_month,int(d1)), date(year,last_month,int(d2 or d1))
+
+def f1_schedule(now):
+    rows = []
+    for year in (now.year,now.year+1):
+        url = f'{F1}/en/racing/{year}'
+        try:
+            doc = html(url)
+        except OSError:
+            if year==now.year:
+                raise
+            continue
+        for a in doc.find('a'):
+            href = link(a)
+            if not re.fullmatch(fr'/en/racing/{year}/[a-z-]+',href):
+                continue
+            text = a.text()
+            label = re.search(r'(ROUND\s*\d+).*?(FORMULA\s*1\s+.*?\b'+str(year)+r')\s*(\d{1,2}(?:\s+[A-Za-z]{3})?\s*-\s*\d{1,2}\s+[A-Za-z]{3})',text,re.I)
+            if not label:
+                continue
+            dates = published_range(label[3],year)
+            if not dates:
+                continue
+            first,last = dates
+            title = label[2].title().replace('Formula 1 ','').removesuffix(' '+str(year))
+            rows.append(card('lewis','upcoming',first,title,'Formula 1 · '+label[1].title(),
+                             urljoin(F1,href),label[3],'Race weekend · Driver entry subject to change',until=last))
+    if not rows:
+        raise ValueError('Formula 1 calendar not recognized')
+    return grade(rows,now,upcoming_limit=8)
+
+RIOT_GATEWAY = 'https://esports-api.lolesports.com/persisted/gw'
+# This is the published LoL Esports web-client identifier. It is shared by the
+# public viewer, may be rotated by Riot, and grants no account access.
+RIOT_VIEWER_KEY = '0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z'
+RIOT_LEAGUES = ('lck','worlds','msi','first_stand','lck_cup')
+
+def riot(resource, args=''):
+    url = f'{RIOT_GATEWAY}/{resource}?hl=en-US{args}'
+    headers = {'x-api-key':RIOT_VIEWER_KEY,'User-Agent':'Sideboard/1.1'}
+    with urlopen(Request(url,headers=headers),timeout=12) as response:
+        return json.loads(response.read(4_000_000))['data']
+
+def t1_lol(now):
+    leagues = [item['id'] for item in riot('getLeagues')['leagues'] if item['slug'] in RIOT_LEAGUES]
+    if not leagues:
+        raise ValueError('LoL Esports league list unavailable')
+    args = '&leagueId='+','.join(leagues)
+    schedule = riot('getSchedule',args)['schedule']
+    matches = list(schedule['events'])
+    # The main feed window can roll entirely into the next season.
+    if schedule.get('pages',{}).get('older'):
+        older = quote(schedule['pages']['older'],safe='')
+        matches += riot('getSchedule',args+'&pageToken='+older)['schedule']['events']
+    rows = {}
+    for game in matches:
+        match = game.get('match') or {}
+        teams = match.get('teams',[])
+        if len(teams)!=2 or not any(team.get('code')=='T1' for team in teams):
+            continue
+        start = stamp(game['startTime'])
+        ident = match['id']
+        league = game['league']
+        url = f"https://lolesports.com/en-US/leagues/{league['slug']}"
+        title = ' vs '.join(team['name'] for team in teams)
+        detail = league['name']+' · '+game['blockName']
+        if game['state']=='completed' and all(team.get('result') for team in teams):
+            value = '–'.join(str(team['result']['gameWins']) for team in teams)
+            rows[ident] = card('t1lol','result',start.date(),title,detail,url,value,'Final · team order above')
+            rows[ident]['key'] = 'lol:'+ident
+        elif game['state']=='unstarted':
+            rows[ident] = card('t1lol','upcoming',start.date(),title,detail,url,note='Scheduled start (PHT)',start=start)
+            rows[ident]['key'] = 'lol:'+ident
+    if not rows:
+        raise ValueError('No T1 matches were present in the LoL Esports schedule window')
+    return grade(rows.values(),now)
+
+WC_ATHLETES = {
+    'Tomoa Narasaki':'2276/tomoa-narasaki', 'Sorato Anraku':'13040/-',
+    'Mao Nakamura':'2327/mao-nakamura','Anon Matsufuji':'12297/anon-matsufuji',
+    'Miho Nonaka':'2294/miho-nonaka','Futaba Ito':'2357/futaba-ito',
+}
+
+def climb_profile(now, name):
+    url = CLIMB+'/athlete/'+WC_ATHLETES[name]
+    source = next_stream(html(url))
+    rows = []
+    for item in records_with(source,'season'):
+        if item.get('discipline')!='boulder' or not item.get('rank') or 'event_id' not in item:
+            continue
+        day = date.fromisoformat(item['date'])
+        ids = ['tomoa','japan'] if name=='Tomoa Narasaki' else ['japan']
+        rows.append(card(ids,'result',day,item['event_name'],
+                         f"{name} · {item['category_name']} Boulder · {item['event_location']}",url,
+                         '#'+str(item['rank']),'Published athlete placement'))
+    if not rows:
+        raise ValueError('World Climbing boulder profile results unavailable')
+    return grade(rows,now,result_limit=6)
+
+def climb_schedule(now):
+    # Published calendars give competition dates. They do not confirm entries.
+    cal_url = CLIMB+'/calendar'
+    doc = html(cal_url)
+    rows = []
+    for listing in doc.find(cls='card__event-horizontal'):
+        if not any(listing.find(cls='text-discipline-boulder')):
+            continue
+        a = next((a for a in listing.find('a') if '/events/' in link(a) and
+                  ('World Climbing Series' in a.text() or 'World Climbing Championship' in a.text())),None)
+        if not a:
+            continue
+        title = a.text()
+        caption = match_text(listing,'d3-ty-caption')
+        day_range = match_text(listing,'d3-ty-caption-large')
+        datestr = re.fullmatch(r'([A-Za-z]+) (20\d{2})',caption)
+        if not datestr:
+            continue
+        dates = published_range(day_range+' '+datestr[1],int(datestr[2]))
+        if dates:
+            rows.append(card(['tomoa','japan'],'upcoming',dates[0],title,'International bouldering calendar',
+                             link(a),day_range+' '+datestr[1],'Entries unconfirmed',until=dates[1]))
+    # World Climbing sometimes publishes the next calendar as a news table
+    # before switching the main calendar to the new season.
+    year = now.year+1 if now.month>=9 else now.year
+    announcement = CLIMB+f'/news/world-climbing-unveils-{year}-international-competition-calendar'
+    try:
+        article = html(announcement)
+    except OSError:
+        article = None
+    if article is not None:
+        for tr in article.find('tr'):
+            cells = [c.text() for c in tr.cells()]
+            if len(cells)!=3 or 'Boulder' not in cells[2] or 'Para' in cells[2]:
+                continue
+            dates = published_range(cells[0],year)
+            if dates and not any(r['date']==dates[0].isoformat() and cells[1].split(' (')[0] in r['title'] for r in rows):
+                rows.append(card(['tomoa','japan'],'upcoming',dates[0],cells[1]+' · Boulder',
+                                 'World Climbing international calendar',announcement,cells[0],'Entries unconfirmed',until=dates[1]))
+    if not rows:
+        raise ValueError('World Climbing calendar layout unavailable')
+    return grade(rows,now,result_limit=0,upcoming_limit=6)
+
+SKATE_SITE = 'https://isu-skating.com'
+SKATE_EVENT_PATH = '/en/figure-skating/events/eventdetail/'
+
+def isu_score_rows(now, url, event, document):
+    offset = re.search(r'Local Time, UTC\s*([+−-]\d\d:\d\d)',document.text())
+    rows, day = [], None
+    if not offset:
+        return rows
+    offset = offset[1].replace('−','-')
+    entries = [urljoin(url,link(a)) for a in document.find('a') if a.text()=='Entries' and link(a)]
+    # Scan only the senior women's entry list. Its index row is immediately
+    # followed by that category's Short Program and Free Skating rows.
+    entry = None
+    for row in document.find('tr'):
+        cells = row.cells()
+        if cells and cells[0].text()=='Women':
+            entry = next((urljoin(url,link(a)) for a in row.find('a') if a.text()=='Entries' and link(a)),None)
+            if entry:
+                break
+    if not entry or entry not in entries:
+        return rows
+    if not any(link(a).endswith(AMI) for a in html(entry).find('a')):
+        return rows
+    for r in document.find('tr'):
+        values = [c.text() for c in r.cells()]
+        if len(values)==4 and re.fullmatch(r'\d\d\.\d\d\.\d{4}',values[0]):
+            day = datetime.strptime(values[0],'%d.%m.%Y').date()
+        if not day or len(values)!=4 or values[2]!='Women' or not re.fullmatch(r'\d\d:\d\d:\d\d',values[1]):
+            continue
+        source = next((urljoin(url,link(a)) for a in r.find('a') if link(a)),url)
+        start = stamp(f'{day.isoformat()}T{values[1]}{offset}')
+        title = event+' · '+values[3]
+        if start>now:
+            rows.append(card('ami','upcoming',start.date(),title,'Women’s singles · ISU entry list',source,
+                             note='Session start (PHT)',start=start))
+        elif now-start<timedelta(days=170):
+            try:
+                segment = html(source)
+            except OSError:
+                continue
+            for result in segment.find('tr'):
+                cells = [c.text() for c in result.cells()]
+                if len(cells)>3 and any(link(a).endswith(AMI) for a in result.find('a')) and re.fullmatch(r'\d+\.\d+',cells[3]):
+                    rows.append(card('ami','result',start.date(),title,'Women’s singles · ISU',source,'#'+cells[0],cells[3]+' points'))
+    return rows
+
+def ami_skating(now):
+    season_start = now.year-(now.month<7)
+    url = SKATE_SITE+'/en/figure-skating/events/?'+urlencode(
+        {'eventLevel':'ISU','month':'All','season':f'{season_start}/{season_start+1}'})
+    doc = html(url)
+    links = list(dict.fromkeys(link(a) for a in doc.find('a') if link(a).startswith(SKATE_EVENT_PATH)
+                              and not any(x in link(a) for x in ('junior','isu-jgp','european','team-trophy'))))
+    if not links:
+        raise ValueError('ISU competition calendar unavailable')
+    def event(path):
+        public_url = urljoin(SKATE_SITE,path)
+        try:
+            page = html(public_url)
+            result = next((link(a) for a in page.find('a') if
+                           urlsplit(link(a)).hostname=='results.isu.org' and '/results/season' in link(a)
+                           and '/results/' in link(a)),None)
+            if not result:
+                return []
+            detail = html(result)
+            title = next((n.text() for n in detail.find('title')),path.split('/')[-2])
+            return isu_score_rows(now,result,title,detail)
+        except (OSError,ValueError):
+            return []
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        batches = list(pool.map(event,links[-10:]))
+    rows = [r for batch in batches for r in batch]
+    if not rows:
+        raise ValueError('No Ami Nakai entries or segment results verified in available ISU pages')
+    return grade(rows,now,upcoming_limit=8)
