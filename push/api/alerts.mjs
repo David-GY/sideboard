@@ -45,9 +45,12 @@ async function send(device, event) {
     await webpush.sendNotification(device.subscription,payload,{
       TTL:Math.min(900,Math.max(60,event.ttl||600)),urgency:'high',timeout:7000,
     });
-    return 'sent';
+    return {state:'sent'};
   } catch (error) {
-    return [404,410].includes(error.statusCode) ? 'expired' : 'failed';
+    const statusCode=Number(error.statusCode)||null;
+    const providerCode=typeof error.code==='string'&&/^[A-Z_]{2,35}$/.test(error.code)?error.code:null;
+    console.warn('Push provider response',statusCode||providerCode||error.name);
+    return {state:[404,410].includes(statusCode)?'expired':'failed',statusCode,providerCode};
   }
 }
 
@@ -102,8 +105,8 @@ export default async function handler(req,res) {
         if (!device) return;
         for (const event of events.filter(e=>matches(device,e))) {
           const result = await send(device,event);
-          counts[result]++;
-          if (result==='expired') break;
+          counts[result.state]++;
+          if (result.state==='expired') break;
         }
       }));
       return res.json(counts);
@@ -118,7 +121,10 @@ export default async function handler(req,res) {
       webpush.setVapidDetails(process.env.VAPID_CONTACT,process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY);
       const result = await send(device,{title:'Sideboard test',body:'Notifications are working on this device.',
         id:'sideboard-test',page:'watchlist'});
-      return res.status(result==='sent'?200:result==='expired'?410:502).json({result});
+      if(result.state==='sent') return res.json({result:'sent'});
+      if(result.state==='expired') return res.status(410).json({error:'The push provider expired this subscription. Turn alerts off, then enable them again.'});
+      const code=result.statusCode||result.providerCode;
+      return res.status(502).json({error:'The push provider could not deliver the test'+(code?' ('+code+').':'.')});
     }
     if (action!=='device') return res.status(404).json({error:'Route not found'});
     const previous = await read(path);

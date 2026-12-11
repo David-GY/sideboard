@@ -37,12 +37,12 @@ def write(path, value):
 def timestamp(value):
     return datetime.fromisoformat(value.replace('Z','+00:00'))
 
-def refresh(previous, now):
+def refresh(previous, now, force=False):
     def check(entry):
         key,(source,ids,adapter,minutes,views) = entry
         old = previous.get(key,{})
         checked = old.get('checked')
-        if checked and timedelta()<=now-timestamp(checked)<timedelta(minutes=(5 if old.get('error') else minutes)):
+        if not force and checked and timedelta()<=now-timestamp(checked)<timedelta(minutes=(5 if old.get('error') else minutes)):
             state = old
         else:
             try:
@@ -126,6 +126,7 @@ def main():
     parser.add_argument('--state',required=True,type=Path)
     parser.add_argument('--seed',type=Path)
     parser.add_argument('--no-push',action='store_true')
+    parser.add_argument('--force',action='store_true')
     args = parser.parse_args()
     state = args.state
     state.mkdir(parents=True,exist_ok=True)
@@ -133,9 +134,9 @@ def main():
     previous = read(state/'source-state.json',{})
     if not previous and args.seed:
         previous = read(args.seed,{}).get('feeds',{})
-    feeds = refresh(previous,now)
+    feeds = refresh(previous,now,args.force)
     delivered = {key:value for key,value in read(state/'alert-state.json',{}).items()
-                 if now-timestamp(value)<timedelta(days=3)}
+                 if now-timestamp(value)<timedelta(days=30)}
     alerts = candidates(feeds,now,delivered)
     if not args.no_push and dispatch(alerts):
         delivered.update((item['id'],now.isoformat()) for item in alerts[:50])

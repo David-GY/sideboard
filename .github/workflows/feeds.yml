@@ -37,7 +37,12 @@ jobs:
         env:
           SIDEB_PUSH_ENDPOINT: ${{ vars.SIDEBOARD_PUSH_ENDPOINT }}
           SIDEB_JOB_TOKEN: ${{ secrets.SIDEBOARD_JOB_TOKEN }}
-        run: python -B jobs/refresh.py --state "$RUNNER_TEMP/feed-state"
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            python -B jobs/refresh.py --state "$RUNNER_TEMP/feed-state" --force
+          else
+            python -B jobs/refresh.py --state "$RUNNER_TEMP/feed-state"
+          fi
       - name: Publish fresh snapshots
         working-directory: ${{ runner.temp }}/feed-state
         shell: bash
