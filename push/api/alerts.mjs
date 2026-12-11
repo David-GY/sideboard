@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { del, get, list, put } from '@vercel/blob';
+import { getCache } from '@vercel/functions';
 import webpush from 'web-push';
 
 const leagues = new Set(['nba','climb','skate','chess','lol','geo','val','uaap']);
@@ -8,6 +9,7 @@ const digest = value => createHash('sha256').update(value).digest();
 const validSecret = (input, expected) => typeof expected === 'string' && expected.length >= 16
   && typeof input === 'string' && timingSafeEqual(digest(input), digest(expected));
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+const delivered=getCache({namespace:'sideboard-delivery-v1'});
 
 function validSubscription(input) {
   if (!input || typeof input.endpoint !== 'string' || input.endpoint.length > 1000) return false;
@@ -104,8 +106,14 @@ export default async function handler(req,res) {
         const device = await read(blob.pathname);
         if (!device) return;
         for (const event of events.filter(e=>matches(device,e))) {
+          const deliveryKey=blob.pathname+':'+event.id;
+          const wasSent=await delivered.get(deliveryKey).catch(()=>false);
+          if(wasSent) continue;
           const result = await send(device,event);
           counts[result.state]++;
+          if(result.state==='sent'){
+            await delivered.set(deliveryKey,true,{ttl:3*86400}).catch(()=>{});
+          }
           if (result.state==='expired') break;
         }
       }));
