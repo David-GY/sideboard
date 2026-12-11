@@ -29,6 +29,39 @@
   .filters{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-inline:contain;padding:4px;margin-inline:-4px;scrollbar-width:thin}
   .filters .pill{flex:none;min-height:44px;white-space:nowrap}
 }
+.event-expand{margin-bottom:9px;min-width:0}
+.event-expand>summary,.league-event>summary{position:relative;list-style:none;cursor:pointer;padding-inline-end:36px}
+.event-expand>summary::-webkit-details-marker,.league-event>summary::-webkit-details-marker{display:none}
+.event-expand>summary::after,.league-event>summary::after{content:"";position:absolute;inset-inline-end:16px;top:50%;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:translateY(-70%) rotate(45deg)}
+.event-expand[open]>summary::after,.league-event[open]>summary::after{transform:translateY(-25%) rotate(225deg)}
+.event-expand>summary{margin-bottom:0}
+.event-expand>summary:hover,.league-event>summary:hover{background:color-mix(in srgb,var(--sport) 6%,var(--panel))}
+.event-expand[open]>summary{border-radius:6px 6px 0 0}
+.league-event>summary{margin:0;color:var(--text)}
+.league-title{font-weight:680;overflow-wrap:anywhere}
+.stats-panel{min-width:0;padding:14px 15px;color:var(--text);font-size:13px}
+.event-expand .stats-panel{border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px;background:var(--panel)}
+.league-event .stats-panel{padding:9px 0 14px}
+.stats-panel h4{margin:0;color:var(--text);font-size:14px}
+.stats-highlights{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px;margin:8px 0 10px}
+.stats-highlight{min-width:0;background:var(--bg);border:1px solid var(--line);border-inline-start:3px solid var(--sport);border-radius:6px;padding:8px 10px}
+.stats-highlight span,.stats-highlight b,.stats-highlight small{display:block}
+.stats-highlight span{color:var(--sport);font-size:12px;font-weight:700}
+.stats-highlight b{font-size:15px}
+.stats-metrics{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0}
+.stats-metrics div{display:grid;gap:1px}
+.stats-metrics dt{color:var(--muted);font-size:12px}
+.stats-metrics dd{margin:0;font-weight:650}
+.stats-table{margin-top:10px;overflow-x:auto;overscroll-behavior-inline:contain;border:1px solid var(--line);border-radius:6px}
+.stats-table table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.stats-table caption{text-align:left;padding:7px 9px;font-weight:700;color:var(--text);white-space:nowrap}
+.stats-table th,.stats-table td{padding:5px 9px;border-top:1px solid var(--line);text-align:right;white-space:nowrap}
+.stats-table thead th{color:var(--muted);font-size:12px}
+.stats-table th:first-child{text-align:left}
+.stats-table .curry-row{color:var(--accent)}
+.stats-source{display:inline-block;margin-top:8px}
+.stats-message{color:var(--muted);margin-top:6px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
 <script src="./sideboard-config.js"></script>
 </head>
@@ -102,10 +135,17 @@ const snapshot = [
   {ids:['gsw'],view:'upcoming',date:'2026-12-13',start:'2026-12-13T09:00:00+08:00',title:'Warriors at Cavaliers',detail:'NBA regular season · Cleveland',note:'Tipoff (PHT)',url:'https://www.nba.com/schedule/warriors'},
   {ids:['gsw'],view:'upcoming',date:'2026-12-15',start:'2026-12-15T09:00:00+08:00',title:'Warriors at Grizzlies',detail:'NBA regular season · Memphis',note:'Tipoff (PHT)',url:'https://www.nba.com/warriors/game/0022600361-warriors-vs-grizzlies-memphis-tn-12-14-2026'},
   {ids:['lewis'],view:'upcoming',date:'2027-03-12',until:'2027-03-14',title:'Bahrain Grand Prix',detail:'2027 season opener · Sakhir',value:'Mar 12–14',note:'Series calendar',url:'https://www.formula1.com/en/racing/2027'},
-  {ids:['ami'],view:'result',date:'2026-12-10',title:'Grand Prix Final · Short program',detail:'Women’s short program · Chongqing',value:'2nd',note:'82.02 points',url:'https://results.isu.org/results/season2627/gpf2026/FSKWSINGLES-----------QUAL000100--_JudgesDetailsperSkater.pdf'},
-  {ids:['gsw'],view:'result',date:'2026-12-08',title:'Warriors at Pelicans',detail:'NBA regular season · New Orleans',value:'W 120–119',note:'Final',url:'https://www.basketball-reference.com/teams/GSW/2027_games.html'},
-  {ids:['lewis'],view:'result',date:'2026-12-06',title:'Abu Dhabi Grand Prix',detail:'Yas Marina Circuit · Ferrari',value:'P6',note:'8 championship points',url:'https://www.formula1.com/en/results/2026/races/1302/united-arab-emirates/race-result'},
-  {ids:['saintjude'],view:'result',date:'2026-12-08',title:'Saint Jude vs Hope Christian',detail:'PCYAA Aspirants · Championship',value:'W 106–100',note:'Final (3OT) · Reported result',retain:true,url:'https://www.abs-cbn.com/sports/basketball/2026/12/9/saint-jude-outlasts-hope-christian-in-3ot-to-complete-perfect-pcyaa-aspirants-run-2223'},
+  {ids:['ami'],view:'result',date:'2026-12-10',title:'Grand Prix Final · Short program',detail:'Women’s short program · Chongqing',value:'2nd',note:'82.02 points',url:'https://results.isu.org/results/season2627/gpf2026/SEG003.htm'},
+  {ids:['gsw'],view:'result',date:'2026-12-08',title:'Warriors at Pelicans',detail:'NBA regular season · New Orleans',value:'W 120–119',note:'Final',url:'https://www.basketball-reference.com/boxscores/202612070NOP.html'},
+  {ids:['lewis'],view:'result',date:'2026-12-06',title:'Abu Dhabi Grand Prix',detail:'Yas Marina Circuit · Ferrari',value:'P6',note:'8 championship points',
+    metrics:[['Driver','Lewis Hamilton'],['Started','P6'],['Finish','P6'],['Laps','58'],['Points','8'],['Time or gap','+15.802']],
+    url:'https://www.formula1.com/en/results/2026/races/1302/united-arab-emirates/race-result'},
+  {ids:['saintjude'],view:'result',date:'2026-12-08',title:'Saint Jude vs Hope Christian',detail:'PCYAA Aspirants · Championship',value:'W 106–100',note:'Final (3OT) · Reported result',retain:true,
+    highlights:[{label:'Top reported scorer',name:'Aldein Mikkel Cudia',detail:'Hope Christian · 53 PTS · 13 REB · 8 AST · 6 STL'}],
+    sections:[{title:'Reported player stats',columns:['Player','Team','PTS','REB','AST','STL','BLK'],
+      rows:[['Zeke Sebastian Recato','Saint Jude',25,14,3,2,2],['Kyle Matteo Ong','Saint Jude',28,12,5,'—','—'],
+        ['Rushmore Wyatt Sy','Saint Jude',26,6,5,5,'—'],['Aldein Mikkel Cudia','Hope Christian',53,13,8,6,'—']]}],
+    url:'https://www.abs-cbn.com/sports/basketball/2026/12/9/saint-jude-outlasts-hope-christian-in-3ot-to-complete-perfect-pcyaa-aspirants-run-2223'},
   {ids:['t1lol'],view:'result',date:'2026-12-05',title:'T1 vs Movistar KOI',detail:'Red Bull League of Its Own · Showmatch',value:'W 1–0',note:'Final',url:roster.t1lol[3]},
   {ids:['prx','t1val'],view:'result',date:'2026-10-09',title:'Paper Rex vs T1',detail:'Valorant Champions · Playoffs',value:'PRX 1–2 T1',note:'Final',url:prxResults},
   {ids:['tomoa','japan'],view:'result',date:'2026-10-04',title:'Asian Games · Men’s Boulder',detail:'Sorato Anraku won gold and Tomoa Narasaki won bronze.',value:'Gold & bronze',note:'Japan',url:asian},
@@ -186,6 +226,112 @@ function sourceUrl(value){
   } catch {}
   return '';
 }
+const statsCache=new Map();
+function statsRequest(row){
+  const key=String(row.key||'').match(/^lol:(\d+)$/);
+  if(key) return ['lol',key[1]];
+  const source=sourceUrl(row.url);
+  if(!source) return null;
+  const {hostname,pathname,searchParams}=new URL(source);
+  const host=hostname.replace(/^www\./,'');
+  let match;
+  if(host==='espn.com'&&(match=pathname.match(/^\/nba\/game\/_\/gameId\/(\d+)(?:\/|$)/))) return ['nba',match[1]];
+  if(host==='basketball-reference.com'&&(match=pathname.match(/^\/boxscores\/(\d{9}[A-Z]{3})\.html$/))) return ['bref',match[1]];
+  if(host==='vlr.gg'&&(match=pathname.match(/^\/(\d{4,10})(?:\/|$)/))) return ['val',match[1]];
+  if(host==='uaap.livestats.ph'&&(match=pathname.match(/^\/tournaments\/(uaap-season-[a-z0-9-]+)\/?$/))&&searchParams.has('game_id'))
+    return ['uaap',match[1]+':'+searchParams.get('game_id')];
+  if(host==='results.isu.org'&&(match=pathname.match(/^\/results\/(season\d{4}\/[a-z0-9-]+\/SEG\d{3}\.htm)$/i))) return ['skate',match[1]];
+  if(host==='lichess.org'&&(match=pathname.match(/^\/broadcast\/[^/]+\/[^/]+\/([A-Za-z0-9]{8})\/?$/))) return ['chess',match[1]];
+  return null;
+}
+function eventDetails(key,summary,rowByKey,row){
+  rowByKey.set(key,row);
+  return '<details class="'+(row.view?'event-expand':'league-event')+'" data-stats-key="'+escapeHtml(key)+'">'+summary+
+    '<div class="stats-panel"></div></details>';
+}
+function statsTable({title,columns,rows}){
+  const heading=columns.map(value=>'<th scope="col">'+escapeHtml(value)+'</th>').join('');
+  const contents=rows.map(([first,...values])=>'<tr'+(first==='Stephen Curry'?' class="curry-row"':'')+
+    '><th scope="row">'+escapeHtml(first)+'</th>'+values.map(value=>'<td>'+escapeHtml(value)+'</td>').join('')+'</tr>').join('');
+  return '<div class="stats-table" tabindex="0" role="region" aria-label="'+escapeHtml(title)+'"><table><caption>'+
+    escapeHtml(title)+'</caption><thead><tr>'+heading+'</tr></thead><tbody>'+contents+'</tbody></table></div>';
+}
+function displayStats(panel,row,data={},message=''){
+  const scheduled=row.view==='upcoming'||row.status==='scheduled';
+  const warriors=row.ids?.includes('gsw')||Boolean(row.category==='nba'&&/\bWarriors\b/i.test(row.title));
+  const highlights=[...(data.highlights||row.highlights||[])];
+  if(warriors&&!highlights.some(item=>item.label==='Warriors spotlight')){
+    highlights.push({label:'Warriors spotlight',name:'Stephen Curry',
+      detail:scheduled?'Event stats will appear when available.':message==='Loading stats…'?'Loading his stat line…':'No stat line available for this event.'});
+  }
+  const metrics=row.metrics||(!scheduled&&row.value?[['Result',row.value]]:row.score?[['Score',row.score]]:[]);
+  const url=sourceUrl(row.url);
+  const source=url?'<a class="stats-source" href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer">'+
+    escapeHtml(data.source?'Open '+data.source+' event source':'Open event source')+' ↗</a>':'';
+  const markup='<h4>Event stats</h4>'+
+    (highlights.length?'<div class="stats-highlights">'+highlights.map(item=>'<div class="stats-highlight"><span>'+
+      escapeHtml(item.label)+'</span><b>'+escapeHtml(item.name)+'</b><small>'+escapeHtml(item.detail)+'</small></div>').join('')+'</div>':'')+
+    (metrics.length?'<dl class="stats-metrics">'+metrics.map(([label,value])=>'<div><dt>'+escapeHtml(label)+
+      '</dt><dd>'+escapeHtml(value)+'</dd></div>').join('')+'</dl>':'')+
+    (message||data.message?'<p class="stats-message" role="status">'+escapeHtml(message||data.message)+'</p>':'')+
+    (data.sections||row.sections||[]).map(statsTable).join('')+source;
+  if(panel.realizedMarkup!==markup){
+    panel.innerHTML=markup;
+    panel.realizedMarkup=markup;
+  }
+}
+async function readStats(row,panel){
+  const request=statsRequest(row);
+  if(row.view==='upcoming'||row.status==='scheduled'){
+    displayStats(panel,row,{},'Event stats will appear when the source publishes them.');
+    return;
+  }
+  if(!request||!served||!config.push){
+    const place=row.category==='climb'&&row.note==='Published athlete placement';
+    displayStats(panel,row,{},row.metrics||row.sections||place?'':row.note&&row.value?row.note:'No additional event stats available.');
+    return;
+  }
+  const key=request.join(':');
+  let entry=statsCache.get(key);
+  if(!entry||entry.until<Date.now()){
+    const endpoint=new URL('stats',config.push);
+    endpoint.search=new URLSearchParams({provider:request[0],id:request[1]});
+    entry={until:Infinity,promise:fetch(endpoint,{signal:AbortSignal.timeout(35000)}).then(response=>{
+      if(!response.ok) throw new Error('Event stats unavailable');
+      return response.json();
+    })};
+    statsCache.set(key,entry);
+    entry.promise.then(data=>{entry.until=Date.now()+(Number(data.ttl)||30)*1000;},
+      ()=>{if(statsCache.get(key)===entry) statsCache.delete(key);});
+  }
+  if(!panel.childElementCount) displayStats(panel,row,{},'Loading stats…');
+  try {
+    const data=await entry.promise;
+    if(panel.isConnected) displayStats(panel,row,data);
+  } catch {
+    if(panel.isConnected) displayStats(panel,row,{},'Could not load player stats. Reopen this card to retry.');
+  }
+}
+function replaceEvents(container,markup,rowByKey){
+  const previous=new Map([...container.querySelectorAll('[data-stats-key][open]')].map(card=>[card.dataset.statsKey,card]));
+  const active=document.activeElement;
+  container.innerHTML=markup;
+  for(const card of container.querySelectorAll('[data-stats-key]')){
+    const key=card.dataset.statsKey;
+    const row=rowByKey.get(key);
+    const prior=previous.get(key);
+    if(prior){
+      const panel=prior.querySelector('.stats-panel');
+      card.querySelector('.stats-panel').replaceWith(panel);
+      card.open=true;
+      if(active===prior.firstElementChild) card.firstElementChild.focus({preventScroll:true});
+      else if(panel.contains(active)) active.focus({preventScroll:true});
+    }
+    card.addEventListener('toggle',()=>{
+      if(card.open) readStats(row,card.querySelector('.stats-panel'));
+    });
+  }
+}
 function currentEvents(){
   const byKey=new Map();
   const covered=Object.fromEntries(['upcoming','result'].map(type=>[type,new Set()]));
@@ -263,16 +409,21 @@ function render(){
     'No upcoming date captured for '+missing.join(', ')+'. Check the links in Following for updates.';
   query('#feed-count').textContent=visible.length+' '+(visible.length===1?'event':'events');
   const feed=query('#events');
-  feed.innerHTML=visible.map(e=>{
-    const [label,color]=sports[roster[e.ids[0]][1]];
+  const rowByKey=new Map();
+  const markup=visible.map(e=>{
+    const category=roster[e.ids[0]][1];
+    const [label,color]=sports[category];
     const names=e.ids.filter(id=>followed.has(id)).map(id=>roster[id][0]).join(' / ');
     const value=e.start?formatManilaTime.format(new Date(e.start)):e.value;
     const note=e.snapshot&&served?e.note+' · Saved snapshot':e.note;
-    const url=sourceUrl(e.url);
-    const source=url?'<a href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer" aria-label="Source for '+escapeHtml(e.title)+'">Source ↗</a>':'';
     const dateLabel=e.date?'<time class="date" datetime="'+escapeHtml(e.start||e.date)+'"><small>'+formatMonth.format(new Date(e.date))+'</small><b>'+Number(e.date.slice(-2))+'</b><small>'+escapeHtml(e.date.slice(0,4))+'</small></time>':'<span class="date undated">Date unavailable</span>';
-    return '<article class="event" style="--sport:'+color+'">'+dateLabel+'<div><div class="context">'+label+' · '+names+'</div><h3>'+escapeHtml(e.title)+'</h3><p class="muted">'+escapeHtml(e.detail)+'</p></div><div class="outcome"><b>'+escapeHtml(value)+'</b><small>'+escapeHtml(note)+'</small>'+source+'</div></article>';
+    const key=e.key||[e.title,e.detail,e.date,e.start,e.view].join('|');
+    const summary='<summary class="event">'+dateLabel+'<div><div class="context">'+label+' · '+names+'</div><h3>'+escapeHtml(e.title)+
+      '</h3><p class="muted">'+escapeHtml(e.detail)+'</p></div><div class="outcome"><b>'+escapeHtml(value)+
+      '</b><small>'+escapeHtml(note)+'</small><span class="sr-only">Event stats</span></div></summary>';
+    return '<div style="--sport:'+color+'">'+eventDetails(key,summary,rowByKey,{...e,category})+'</div>';
   }).join('') || '<p class="empty">'+(followed.size?'No '+(view==='upcoming'?'upcoming events':'results')+' found for your selected follows. Try another sport or open a source from Following.':'Use the + buttons in Following to add teams or athletes back to your feed.')+'</p>';
+  replaceEvents(feed,markup,rowByKey);
   renderSync(activeInView);
 }
 for(const [id,[name,category,initials,url,scope]] of Object.entries(roster)){
@@ -310,21 +461,23 @@ const leagues={
 };
 const leagueDate=new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',timeZone:'UTC'});
 const leagueDay=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Manila'});
-function leagueRow(row,today){
-  const url=sourceUrl(row.url);
-  const title=url?'<a href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(row.title)+'</a>':escapeHtml(row.title);
+function leagueRow(row,today,category,rowByKey){
   const label=row.status==='live'?'Live':row.status==='window'?'Event window':row.day===today?'Today':'Scheduled';
   let time=row.day?leagueDate.format(new Date(row.day)):'';
   if(row.last&&row.last!==row.day) time+='–'+leagueDate.format(new Date(row.last));
   if(row.start) time+=' · '+formatManilaTime.format(new Date(row.start));
-  return '<div class="league-row"><div>'+title+'<small>'+escapeHtml(row.detail)+'</small></div><div class="league-time"><span>'+label+'</span>'+
-    (row.status==='live'&&row.score?'<br><strong>'+escapeHtml(row.score)+'</strong>':time?'<br>'+escapeHtml(time):'')+'</div></div>';
+  const summary='<summary class="league-row"><div><span class="league-title">'+escapeHtml(row.title)+'</span><small>'+escapeHtml(row.detail)+
+    '</small></div><div class="league-time"><span>'+label+'</span>'+
+    (row.status==='live'&&row.score?'<br><strong>'+escapeHtml(row.score)+'</strong>':time?'<br>'+escapeHtml(time):'')+
+    '<span class="sr-only">Event stats</span></div></summary>';
+  const key=category+'|'+(row.key||[row.title,row.start,row.day,row.url].join('|'));
+  return eventDetails(key,summary,rowByKey,{...row,category});
 }
 function renderLeagues(){
   const now=Date.now();
   const today=leagueDay.format(now);
   const grid=query('#league-grid');
-  const expanded=new Set([...grid.querySelectorAll('details[open]')].map(el=>el.closest('section').id));
+  const expanded=new Set([...grid.querySelectorAll('.league-more[open]')].map(el=>el.closest('section').id));
   const groups=Object.entries(leagues).map(([id,[label,color,url]])=>{
     const sources=feeds.filter(source=>source.ids.includes(id));
     const recent=source=>source.updated&&!source.error&&now-Date.parse(source.updated)<(config.feeds?12:5)*60000;
@@ -362,16 +515,18 @@ function renderLeagues(){
   query('#live-summary').textContent=total?(total===1?'1 event live':total+' events live')+(loading?' · Checking more sources':''):
     loading?'Checking live scores and schedules…':!served?'Open Start Sideboard.cmd for live updates.':
     connection==='offline'?'The local update service is unavailable.':'No confirmed live events in the feeds checked.';
-  grid.innerHTML=groups.map(({id,label,color,url,live,schedule,status})=>{
+  const rowByKey=new Map();
+  const markup=groups.map(({id,label,color,url,live,schedule,status})=>{
     const section='league-'+id;
     const preview=schedule.slice(0,2);
     const more=schedule.slice(2);
     return '<section class="league-card" id="'+section+'" style="--sport:'+color+'"><div class="league-head"><h2>'+label+'</h2>'+
       (live.length?'<span class="live-pill">● '+live.length+' live</span>':'')+'</div><p class="league-empty">'+escapeHtml(status)+'</p>'+
-      [...live,...preview].map(row=>leagueRow(row,today)).join('')+
-      (more.length?'<details '+(expanded.has(section)?'open':'')+'><summary>'+more.length+' more scheduled</summary>'+more.map(row=>leagueRow(row,today)).join('')+'</details>':'')+
+      [...live,...preview].map(row=>leagueRow(row,today,id,rowByKey)).join('')+
+      (more.length?'<details class="league-more" '+(expanded.has(section)?'open':'')+'><summary>'+more.length+' more scheduled</summary>'+more.map(row=>leagueRow(row,today,id,rowByKey)).join('')+'</details>':'')+
       '<footer><a href="'+url+'" target="_blank" rel="noopener noreferrer">Open source ↗</a></footer></section>';
   }).join('');
+  replaceEvents(grid,markup,rowByKey);
 }
 const renderPage=isLeaguePage?renderLeagues:render;
 renderPage();

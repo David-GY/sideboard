@@ -287,9 +287,15 @@ def f1_results(now):
         result = race['Results'][0]
         value = ('P'+result['position'] if result['positionText'].isdigit()
                  else result.get('status','Unclassified'))
-        rows.append(card('lewis','result',date.fromisoformat(race['date']),race['raceName'],
-                         result['Constructor']['name']+' · '+race['Circuit']['circuitName'],
-                         race['url'],value,result['points']+' championship points'))
+        row = card('lewis','result',date.fromisoformat(race['date']),race['raceName'],
+                   result['Constructor']['name']+' · '+race['Circuit']['circuitName'],
+                   race['url'],value,result['points']+' championship points')
+        grid = result.get('grid')
+        fields = [('Driver', 'Lewis Hamilton'), ('Started', 'P'+grid if grid and grid != '0' else None),
+                  ('Finish', value), ('Laps', result.get('laps')), ('Points', result.get('points')),
+                  ('Status', result.get('status')), ('Time or gap', (result.get('Time') or {}).get('time'))]
+        row['metrics'] = [[label, stat] for label, stat in fields if stat is not None]
+        rows.append(row)
     return grade(rows,now)
 
 def published_range(value, year, default_month=None):
@@ -413,9 +419,12 @@ def climb_profile(now, name):
             continue
         day = date.fromisoformat(item['date'])
         ids = ['tomoa','japan'] if name=='Tomoa Narasaki' else ['japan']
-        rows.append(card(ids,'result',day,item['event_name'],
-                         f"{name} · {item['category_name']} Boulder · {item['event_location']}",url,
-                         '#'+str(item['rank']),'Published athlete placement'))
+        placement = '#'+str(item['rank'])
+        row = card(ids,'result',day,item['event_name'],
+                   f"{name} · {item['category_name']} Boulder · {item['event_location']}",url,
+                   placement,'Published athlete placement')
+        row['metrics'] = [['Climber',name], ['Placement',placement], ['Category',item['category_name']+' Boulder']]
+        rows.append(row)
     if not rows:
         raise ValueError('World Climbing boulder profile results unavailable')
     return grade(rows,now,result_limit=6)

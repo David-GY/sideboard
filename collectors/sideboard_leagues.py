@@ -105,8 +105,11 @@ def lol_live(now):
         names = ' vs '.join(team['name'] for team in match['teams'])
         league = game['league']
         detail = league['name']+' · '+game['blockName']
-        rows.append(event('live' if state=='inProgress' else 'scheduled',names,detail,
-                          'https://lolesports.com/en-US/leagues/'+league['slug'],start=start))
+        row = event('live' if state=='inProgress' else 'scheduled',names,detail,
+                    'https://lolesports.com/en-US/leagues/'+league['slug'],start=start)
+        if match.get('id'):
+            row['key'] = 'lol:'+str(match['id'])
+        rows.append(row)
     return visible(rows,now,10)
 
 def chess_live(now):
