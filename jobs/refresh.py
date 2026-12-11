@@ -103,6 +103,7 @@ def candidates(feeds, now, delivered):
 
 def dispatch(alerts):
     if not alerts:
+        print('No new alerts due.',flush=True)
         return True
     endpoint = os.environ.get('SIDEB_PUSH_ENDPOINT','')
     secret = os.environ.get('SIDEB_JOB_TOKEN','')
@@ -138,13 +139,16 @@ def main():
     delivered = {key:value for key,value in read(state/'alert-state.json',{}).items()
                  if now-timestamp(value)<timedelta(days=30)}
     alerts = candidates(feeds,now,delivered)
-    if not args.no_push and dispatch(alerts):
+    dispatched = args.no_push or dispatch(alerts)
+    if not args.no_push and dispatched:
         delivered.update((item['id'],now.isoformat()) for item in alerts[:50])
     for filename,league in [('watchlist.json',False),('leagues.json',True)]:
         write(state/filename,{'generatedAt':now.isoformat(),
                               'feeds':[v for k,v in feeds.items() if k.startswith('league:')==league]})
     write(state/'source-state.json',feeds)
     write(state/'alert-state.json',delivered)
+    if not dispatched:
+        raise SystemExit('Alert dispatch failed. Feed snapshots are available and unsent alerts can be retried.')
 
 if __name__=='__main__':
     main()

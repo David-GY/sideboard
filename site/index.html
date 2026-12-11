@@ -24,6 +24,11 @@
 #alerts-code{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px 10px}
 #alert-status{margin-top:10px;color:var(--accent);font-size:14px;min-height:1.5em}#alert-leagues{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;margin-top:4px}#alert-leagues label{font-size:14px;display:flex;align-items:center;gap:8px;min-height:35px}#alert-leagues input{width:17px;height:17px;accent-color:var(--accent);flex:none}
 @media(max-width:390px){.site-nav{gap:9px}.alert-button{padding-inline:7px}.top{gap:8px}.brand{font-size:19px}.mark{margin-right:5px}}
+@media(max-width:760px){
+  .layout>section{min-width:0}
+  .filters{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-inline:contain;padding:4px;margin-inline:-4px;scrollbar-width:thin}
+  .filters .pill{flex:none;min-height:44px;white-space:nowrap}
+}
 </style>
 <script src="./sideboard-config.js"></script>
 </head>
