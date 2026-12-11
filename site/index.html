@@ -276,7 +276,11 @@ function displayStats(panel,row,data={},message=''){
     highlights.push({label:'Warriors spotlight',name:'Stephen Curry',
       detail:scheduled?'Event stats will appear when available.':message==='Loading stats…'?'Loading his stat line…':'No stat line available for this event.'});
   }
-  const metrics=row.metrics||(!scheduled&&!score&&row.value?[['Result',row.value]]:[]);
+  const start=data.start||row.start;
+  const metrics=row.metrics||[
+    ...(!scheduled&&!score&&row.value?[['Result',row.value]]:[]),
+    ...(row.category==='val'&&start?[['Scheduled start',formatManilaTime.format(new Date(start))+' PHT']]:[])
+  ];
   const url=sourceUrl(row.url);
   const source=url?'<a class="stats-source" href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer">'+
     escapeHtml(data.source?'Open '+data.source+' event source':'Open event source')+' ↗</a>':'';
@@ -557,6 +561,7 @@ function renderLeagues(){
           if(connection!=='online'||!recent(source)) continue;
           if(!live.some(other=>eventKey(other)===key)) live.push(row);
         } else {
+          if(id==='val'&&row.start&&Date.parse(row.start)<=now) continue;
           if(row.day&&(row.last||row.day)<today) continue;
           if(!seen.has(key)) schedule.push(row);
         }

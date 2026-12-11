@@ -5,7 +5,7 @@ import json
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from collectors.sideboard_sources import get, html, match_text, riot
+from collectors.sideboard_sources import PHT, get, html, match_text, riot, vlr_match
 
 
 def section(title, columns, rows):
@@ -186,17 +186,10 @@ def valorant(game_id):
         rating, acs, name, team = max(players)
         metric = f'{rating:.2f} VLR rating · {acs} ACS' if rating >= 0 else f'{acs} ACS'
         highlights.append(highlight('Top performer', name, f'{team} · {metric}' if team else metric))
-    header = next(doc.find(cls='match-header-vs-score'), None)
-    status, score = '', ''
-    if header:
-        phase = match_text(header,'match-header-vs-note').lower()
-        status = {'live':'live','final':'final','upcoming':'scheduled'}.get(phase,'')
-        tally = re.fullmatch(r'(\d+)\s*:\s*(\d+)',match_text(header,'sp-hide'))
-        names = [match_text(team,'wf-title-med') for team in doc.find(cls='match-header-link-name')]
-        if tally and len(names)==2:
-            score = team_score(list(zip(names,tally.groups())))
+    status, start, score = vlr_match(doc,datetime.now(PHT))
     return result('VLR.gg', sections, highlights, 'No series player stats have been published.' if not sections else '',
-                  ttl=86400 if status=='final' and sections else 15, status=status, score=score)
+                  ttl=86400 if status=='final' and sections else 15, status=status, score=score,
+                  start=start.isoformat() if start else None)
 
 
 def lol_frames(game_id, start):

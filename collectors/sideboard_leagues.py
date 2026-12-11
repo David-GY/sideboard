@@ -7,7 +7,7 @@ from urllib.parse import urljoin, urlsplit
 
 from sideboard_sources import (
     CLIMB, ISU, PHT, SKATE_EVENT_PATH, SKATE_SITE, VLR, card, get, grade, html,
-    link, match_text, next_stream, records_with, riot, stamp,
+    link, match_text, next_stream, records_with, riot, stamp, vlr_list_time, vlr_match,
 )
 
 NBA_SCORE = 'https://www.espn.com/nba/scoreboard'
@@ -66,10 +66,8 @@ def valorant_live(now):
     tiles = list(doc.find('a','match-item'))
     if not tiles:
         raise ValueError('VLR match listing unavailable')
-    rows = []
+    candidates = []
     day = None
-    # VLR's listing date and clock have a site-configured zone. Only use the
-    # explicit LIVE marker here; the linked page provides fixture times.
     for node in doc.find():
         if 'wf-label' in node.attrs.get('class','').split():
             match = re.search(r'([A-Z][a-z]+ \d{1,2}, 20\d{2})',node.text())
@@ -81,17 +79,37 @@ def valorant_live(now):
         if len(teams)!=2:
             continue
         status = match_text(node,'ml-status').upper()
-        if status=='LIVE' and day and abs((day-now.date()).days)<=1:
+        if day and day>=now.date()-timedelta(days=1) and status in ('LIVE','UPCOMING'):
+            candidates.append((status,day,node,teams))
+
+    def match_row(item):
+        listed, day, node, teams = item
+        url = urljoin(VLR,link(node))
+        eta = match_text(node,'ml-eta')
+        try:
+            status, start, score = vlr_match(html(url),now,eta)
+        except (OSError,ValueError):
+            status, start, score = '', None, ''
+        if status in ('final','inactive'):
+            return None
+        status = status or ('live' if listed=='LIVE' else 'scheduled')
+        if status=='scheduled':
+            clock = match_text(node,'match-item-time')
+            start = start or vlr_list_time(now,day,clock,eta)
+            if (start and start<=now) or (not start and (day<now.date() or bool(clock and eta))):
+                return None
+        elif not score:
             scores = [n.text() for n in node.find(cls='match-item-vs-team-score')]
-            row = event('live',' vs '.join(teams),match_text(node,'match-item-event'),
-                        urljoin(VLR,link(node)),day=now.date(),score='–'.join(scores) if len(scores)==2 and all(s.isdigit() for s in scores) else '')
-            row['key'] = 'val:'+urlsplit(row['url']).path.split('/')[1]
-            row['ids'] = sorted({VAL_FOLLOWS[name.casefold()] for name in teams if name.casefold() in VAL_FOLLOWS})
-            rows.append(row)
-        elif status=='UPCOMING' and day and day>=now.date():
-            rows.append(event('scheduled',' vs '.join(teams),match_text(node,'match-item-event'),
-                              urljoin(VLR,link(node)),day=day))
-    return visible(rows,now,8)
+            if len(scores)==2 and all(s.isdigit() for s in scores):
+                score = '–'.join(scores)
+        row = event(status,' vs '.join(teams),match_text(node,'match-item-event'),url,start=start,
+                    day=now.date() if status=='live' else day,score=score)
+        row['key'] = 'val:'+urlsplit(url).path.split('/')[1]
+        row['ids'] = sorted({VAL_FOLLOWS[name.casefold()] for name in teams if name.casefold() in VAL_FOLLOWS})
+        return row
+
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        return visible([row for row in pool.map(match_row,candidates[:18]) if row],now,8)
 
 MAJOR_LOL = {'lck','lck_cup','lpl','lec','lcs','lta_n','lta_s','lcp','cblol','worlds','msi','first_stand'}
 def lol_live(now):

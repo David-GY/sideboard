@@ -208,27 +208,77 @@ def warriors_reference(now,season):
 VAL_TEAMS = {'sen':'2/sentinels','prx':'624/paper-rex','t1val':'14/t1','secret':'6199/team-secret'}
 VAL_TAGS = {'SEN':'sen','PRX':'prx','T1':'t1val','TS':'secret'}
 
-def vlr_start(url):
-    page = html(url)
-    for node in page.find(cls='moment-tz-convert'):
-        if node.attrs.get('data-moment-format')!='h:mm A z':
-            continue
-        for key in ('data-utc-ts','data-timestamp'):
-            value = node.attrs.get(key)
-            if value:
-                if value.isdigit():
-                    utc = datetime.fromtimestamp(int(value),timezone.utc)
-                else:
-                    dt = datetime.fromisoformat(value)
-                    utc = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-                display = re.fullmatch(r'(\d{1,2}:\d\d [AP]M) ([A-Z]+)',node.text())
-                offsets = {'UTC':0,'GMT':0,'PST':-8,'PDT':-7,'EST':-5,'EDT':-4,'PHT':8}
-                if display and display[2] in offsets:
-                    wall = utc.astimezone(timezone(timedelta(hours=offsets[display[2]])))
-                    if wall.strftime('%I:%M %p').lstrip('0')!=display[1]:
-                        return None
-                return utc.astimezone(PHT)
+VLR_OFFSETS = {'UTC':0,'GMT':0,'PST':-8,'PDT':-7,'EST':-5,'EDT':-4,'PHT':8}
+
+
+def vlr_time(now, eta, *, absolute=None, wall=None, zone=None):
+    """Use the match countdown to verify the displayed local time."""
+    units = {'d':86400,'h':3600,'m':60,'s':1}
+    parts = re.findall(r'(\d+)([dhms])',eta) if re.fullmatch(r'(?:\d+[dhms]\s*)+',eta) else []
+    zoned = wall.replace(tzinfo=timezone(timedelta(hours=VLR_OFFSETS[zone]))) if wall and zone in VLR_OFFSETS else None
+    if parts:
+        estimated = now+timedelta(seconds=sum(int(value)*units[unit] for value,unit in parts))
+        candidates = [time for time in (absolute,zoned,wall.replace(tzinfo=PHT) if wall else None) if time]
+        if candidates:
+            closest = min(candidates,key=lambda time:abs(time-estimated))
+            if abs(closest-estimated)<=timedelta(seconds=min(units[unit] for _,unit in parts)+120):
+                return closest.astimezone(PHT)
+        return None
+    if absolute and (not wall or zoned==absolute):
+        return absolute.astimezone(PHT)
     return None
+
+
+def vlr_list_time(now, day, clock, eta):
+    match = re.fullmatch(r'\d{1,2}:\d{2}\s+[AP]M',clock,re.I)
+    if not match:
+        return None
+    wall = datetime.combine(day,datetime.strptime(clock.upper(),'%I:%M %p').time())
+    return vlr_time(now,eta,wall=wall)
+
+
+def vlr_match(page, now, eta=''):
+    header = next(page.find(cls='match-header-vs-score'),None)
+    phase = match_text(header,'match-header-vs-note').lower() if header else ''
+    status = {'live':'live','final':'final','completed':'final','upcoming':'scheduled',
+              'cancelled':'inactive','canceled':'inactive','postponed':'inactive'}.get(phase,'')
+    if re.fullmatch(r'(?:\d+[dhms]\s*)+',phase):
+        status, eta = 'scheduled', phase
+    elif status in ('live','final','inactive'):
+        eta = ''
+    tally = re.fullmatch(r'(\d+)\s*:\s*(\d+)',match_text(header,'sp-hide')) if header else None
+    teams = [match_text(team,'wf-title-med') for team in page.find(cls='match-header-link-name')]
+    score = ' · '.join(f'{name} {value}' for name,value in zip(teams,tally.groups())) if tally and len(teams)==2 else ''
+    date_area = next(page.find(cls='match-header-date'),None)
+    if not date_area:
+        return status, None, score
+    markers = {node.attrs.get('data-moment-format'):node for node in date_area.find(cls='moment-tz-convert')}
+    clock = markers.get('h:mm A z')
+    day = markers.get('dddd, MMMM D')
+    value = (clock.attrs.get('data-utc-ts') or clock.attrs.get('data-timestamp')) if clock else None
+    absolute = None
+    if value:
+        try:
+            if value.isdigit():
+                absolute = datetime.fromtimestamp(int(value),timezone.utc)
+            else:
+                parsed = datetime.fromisoformat(value)
+                absolute = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except (ValueError,OverflowError,OSError):
+            pass
+    display = re.fullmatch(r'(\d{1,2}:\d\d [AP]M) ([A-Z]+)',clock.text()) if clock else None
+    wall = None
+    if display and day:
+        year = (absolute or now).year
+        try:
+            wall = datetime.strptime(f'{year} {day.text()} {display[1]}','%Y %A, %B %d %I:%M %p')
+            if wall.date().month==1 and (absolute or now).month==12:
+                wall = wall.replace(year=year+1)
+            elif wall.date().month==12 and (absolute or now).month==1:
+                wall = wall.replace(year=year-1)
+        except ValueError:
+            pass
+    return status, vlr_time(now,eta,absolute=absolute,wall=wall,zone=display[2] if display else None), score
 
 def valorant(now, team):
     url = f'{VLR}/team/{VAL_TEAMS[team]}'
@@ -237,17 +287,26 @@ def valorant(now, team):
     if not any('team-header' in n.attrs.get('class','') for n in doc.find('div')) or not matches:
         raise ValueError('VLR team match listing unavailable')
     rows, upcoming = [], []
-    def upcoming_card(item):
-        when, ids, title, event, match_url = item
+    def check_match(item):
+        when, ids, title, event, match_url, clock, eta = item
         try:
-            start = vlr_start(match_url)
+            status, start, score = vlr_match(html(match_url),now,eta)
         except (OSError, ValueError):
-            start = None
-        if start:
-            row = card(ids,'upcoming',start.date(),title,event,match_url,note='Scheduled start (PHT)',start=start)
+            status, start, score = '', None, ''
+        if not start and status not in ('live','final','inactive'):
+            start = vlr_list_time(now,when,clock,eta)
+        day = start.date() if start else when
+        if status=='final':
+            row = card(ids,'result',min(day,now.date()),title,event,match_url,score,'Final',start=start)
+        elif status=='live':
+            row = card(ids,'live',now.date(),title,event,match_url,score,'Live',start=start)
+        elif status=='inactive' or (start and start<=now) or (
+                not start and (day<now.date() or bool(clock and eta))):
+            return None
         else:
-            row = card(ids,'upcoming',when,title,event,match_url,'See source','VLR-listed date')
-        row['key'] = urlsplit(match_url).path.split('/')[1]
+            note = 'Scheduled start (PHT)' if start else 'Start time TBA'
+            row = card(ids,'upcoming',day,title,event,match_url,note=note,start=start)
+        row['key'] = 'val:'+urlsplit(match_url).path.split('/')[1]
         return row
     for tile in matches:
         names = [n.text() for n in tile.find(cls='m-item-team-name')]
@@ -263,17 +322,20 @@ def valorant(now, team):
         event = match_text(tile,'m-item-event')
         title = ' vs '.join(names)
         score = re.fullmatch(r'(\d+)\s*:\s*(\d+)',score_node.text())
-        if score:
+        classes = score_node.attrs.get('class','').split()
+        if score and ('mod-win' in classes or 'mod-loss' in classes):
             value = f'{tags[0]} {score[1]}–{score[2]} {tags[1]}'
             row = card(ids,'result',when,title,event,match_url,value,'Final · VLR date')
-            row['key'] = urlsplit(match_url).path.split('/')[1]
+            row['key'] = 'val:'+urlsplit(match_url).path.split('/')[1]
             rows.append(row)
-        elif 'mod-tbd' in score_node.attrs.get('class','').split() and when>=now.date()-timedelta(days=1):
-            upcoming.append((when,ids,title,event,match_url))
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        rows.extend(pool.map(upcoming_card,upcoming[:5]))
-    if not rows:
+        elif ('mod-tbd' in classes or score) and when>=now.date()-timedelta(days=1):
+            clock = raw_date.removeprefix(match_day[0]).strip()
+            eta = match_text(score_node,'rm-item-score-eta')
+            upcoming.append((when,ids,title,event,match_url,clock,eta))
+    if not rows and not upcoming:
         raise ValueError('VLR team rows could not be read')
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows.extend(row for row in pool.map(check_match,upcoming[:5]) if row)
     return grade(rows,now,result_limit=8,upcoming_limit=5)
 
 def f1_results(now):

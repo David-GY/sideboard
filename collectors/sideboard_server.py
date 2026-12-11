@@ -46,7 +46,7 @@ FEEDS = {
     'league:uaap-schedule': ('UAAP all-sport schedule', ['uaap'], uaap_calendar, 15, ('scheduled',)),
 }
 for team in VAL_TEAMS:
-    FEEDS['vlr:'+team] = ('VLR.gg', [team], lambda now, t=team: valorant(now,t), 15, ('upcoming','result'))
+    FEEDS['vlr:'+team] = ('VLR.gg', [team], lambda now, t=team: valorant(now,t), 5, ('upcoming','result','live'))
 for index,name in enumerate(WC_ATHLETES):
     ids = ['tomoa','japan'] if name=='Tomoa Narasaki' else ['japan']
     FEEDS['climb:'+str(index)] = (
