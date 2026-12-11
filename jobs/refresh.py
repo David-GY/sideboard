@@ -12,10 +12,6 @@ from urllib.request import Request, urlopen
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'collectors'))
 from sideboard_server import FEEDS, PHT
 
-LIVE_LABELS = {
-    'nba':'NBA','climb':'Bouldering','skate':'Women’s figure skating','chess':'Chess',
-    'lol':'League of Legends','geo':'GeoGuessr','val':'Valorant','uaap':'UAAP',
-}
 FOLLOW_LABELS = {
     'gsw':'Warriors','tomoa':'Tomoa Narasaki','japan':'Japan bouldering','ami':'Ami Nakai',
     't1lol':'T1 LoL','lewis':'Lewis Hamilton','sen':'Sentinels','prx':'Paper Rex',
@@ -23,6 +19,7 @@ FOLLOW_LABELS = {
 }
 LEAD = timedelta(minutes=15)
 LIVE_TTL = timedelta(minutes=12)
+WATCHLIST_LIVE = 'watchlist:live'
 STREAM_CALENDARS = {'league:climb-stream':'league:climb','league:skate-stream':'league:skate'}
 
 def read(path, default):
@@ -58,7 +55,25 @@ def refresh(previous, now, force=False):
                 state = {**old,'checked':now.isoformat(),'error':'Source could not be refreshed'}
         return key,{'key':key,'source':source,'ids':ids,'views':views,'loading':False,**state}
     with ThreadPoolExecutor(max_workers=10) as pool:
-        return dict(pool.map(check,FEEDS.items()))
+        feeds = dict(pool.map(check,FEEDS.items()))
+    feeds[WATCHLIST_LIVE] = live_follows(feeds,now)
+    return feeds
+
+
+def live_follows(feeds, now):
+    rows = []
+    for key, feed in feeds.items():
+        updated = feed.get('updated')
+        if not key.startswith('league:') or feed.get('error') or not updated or now-timestamp(updated)>LIVE_TTL:
+            continue
+        for row in feed.get('events', []):
+            ids = [ident for ident in row.get('ids', []) if ident in FOLLOW_LABELS]
+            if row.get('status')!='live' or not ids:
+                continue
+            rows.append({**row, 'ids':ids, 'view':'live', 'date':row['day'] or now.date().isoformat(),
+                         'value':row.get('score',''), 'note':'Live', 'observed':updated})
+    return {'key':WATCHLIST_LIVE, 'source':'Live scoreboards', 'ids':sorted({ident for row in rows for ident in row['ids']}),
+            'views':['live'], 'loading':False, 'updated':now.isoformat(), 'events':rows}
 
 def identifier(*parts):
     return sha256('|'.join(parts).encode()).hexdigest()[:24]
@@ -66,35 +81,33 @@ def identifier(*parts):
 def candidates(feeds, now, delivered):
     out = {}
     for key,feed in feeds.items():
-        if feed.get('error') or not feed.get('updated'):
+        if key.startswith('league:') or feed.get('error') or not feed.get('updated'):
             continue
         age = now-timestamp(feed['updated'])
         for row in feed.get('events',[]):
-            start = timestamp(row['start']) if row.get('start') else None
-            if key.startswith('league:'):
-                if row.get('status')!='live' or age>LIVE_TTL:
+            ids = [ident for ident in row.get('ids', []) if ident in FOLLOW_LABELS]
+            if not ids:
+                continue
+            name = ' / '.join(FOLLOW_LABELS[ident] for ident in ids)
+            match = str(row.get('key') or row['url'])
+            if row.get('view')=='live':
+                observed = timestamp(row.get('observed') or feed['updated'])
+                if now-observed>LIVE_TTL:
                     continue
-                league = feed['ids'][0]
-                if key in {'league:nba','league:val','league:uaap-live'}:
-                    # Match pages can have alternate slugs or transient labels.
-                    ref = row['url'].split('?')[0] if key!='league:uaap-live' else row['url']
-                    if key=='league:val':
-                        ref = ref.split('/')[3]
-                    event_id = identifier('live',league,ref)
-                else:
-                    event_id = identifier('live',league,row['url'],row['title'],row.get('start') or '')
-                alert = {'id':event_id,'kind':'live','league':league,'page':'leagues',
-                         'title':LIVE_LABELS[league]+' is live','body':row['title'][:210],'ttl':600}
+                # A source event ID is stable even when the matchup title or clock changes.
+                unique = () if row.get('key') else (row['title'],row.get('start') or '')
+                event_id = identifier('follow-live',match,*unique)
+                alert = {'id':event_id,'kind':'live','ids':ids,'page':'watchlist',
+                         'title':f'{name} is live'[:100],'body':row['title'][:210],'ttl':600}
             else:
+                start = timestamp(row['start']) if row.get('start') else None
                 if row.get('view')!='upcoming' or not start or not timedelta()<start-now<=LEAD:
                     continue
                 max_age = timedelta(minutes=max(15,FEEDS[key][3]*2))
                 if age>max_age:
                     continue
-                match = str(row.get('key') or row['url'])
-                event_id = identifier('start',','.join(sorted(row['ids'])),match,row['title'],row['start'])
-                name = ' / '.join(FOLLOW_LABELS.get(id,id) for id in row['ids'])
-                alert = {'id':event_id,'kind':'start','ids':row['ids'],'page':'watchlist',
+                event_id = identifier('start',','.join(sorted(ids)),match,row['title'],row['start'])
+                alert = {'id':event_id,'kind':'start','ids':ids,'page':'watchlist',
                          'title':f'{name} starts soon'[:100],'body':f"{row['title']} · {start.strftime('%I:%M %p').lstrip('0')} PHT"[:210],
                          'ttl':int((start-now).total_seconds())}
             if event_id not in delivered:

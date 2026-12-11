@@ -3,7 +3,6 @@ import { del, get, list, put } from '@vercel/blob';
 import { getCache } from '@vercel/functions';
 import webpush from 'web-push';
 
-const leagues = new Set(['nba','climb','skate','chess','lol','geo','val','uaap']);
 const follows = new Set(['gsw','tomoa','japan','ami','t1lol','lewis','sen','prx','t1val','secret','ateneo','saintjude']);
 const digest = value => createHash('sha256').update(value).digest();
 const validSecret = (input, expected) => typeof expected === 'string' && expected.length >= 16
@@ -33,7 +32,6 @@ const settings = body => ({
     p256dh:body.subscription.keys.p256dh,auth:body.subscription.keys.auth,
   }},
   follows:selection(body.follows,follows),
-  leagues:selection(body.leagues,leagues),
 });
 
 async function read(path) {
@@ -57,8 +55,7 @@ async function send(device, event) {
 }
 
 function matches(device,event) {
-  return event.kind === 'live' ? device.leagues.includes(event.league)
-    : event.kind === 'start' && event.ids.some(id=>device.follows.includes(id));
+  return event.ids.some(id=>device.follows?.includes(id));
 }
 
 function alertEvents(input) {
@@ -66,9 +63,8 @@ function alertEvents(input) {
     event && typeof event.id==='string' && /^[a-f0-9]{24}$/.test(event.id)
     && typeof event.title==='string' && event.title.length<=100
     && typeof event.body==='string' && event.body.length<=210
-    && ['watchlist','leagues'].includes(event.page)
-    && (event.kind==='live' ? leagues.has(event.league)
-      : event.kind==='start' && Array.isArray(event.ids) && event.ids.some(id=>follows.has(id))));
+    && event.page==='watchlist' && ['start','live'].includes(event.kind)
+    && Array.isArray(event.ids) && event.ids.length>0 && event.ids.every(id=>follows.has(id)));
 }
 
 export default async function handler(req,res) {

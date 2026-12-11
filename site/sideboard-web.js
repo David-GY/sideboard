@@ -9,14 +9,8 @@
   const test=document.querySelector('#alerts-test');
   const stop=document.querySelector('#alerts-stop');
   const code=document.querySelector('#alerts-code');
-  const leagueBox=document.querySelector('#alert-leagues');
   const deviceKey='sideboard.push-device.v1';
-  const leagueKey='sideboard.alert-leagues.v1';
   const followKey='sideboard.follows.v2';
-  const choices={
-    nba:'NBA',climb:'Bouldering',skate:'Women’s figure skating',chess:'Chess',
-    lol:'League of Legends',geo:'GeoGuessr',val:'Valorant',uaap:'UAAP',
-  };
   const everyone=['gsw','tomoa','japan','ami','t1lol','lewis','sen','prx','t1val','secret','ateneo','saintjude'];
   const read=(key,defaultValue)=>{
     try { return JSON.parse(localStorage.getItem(key))??defaultValue; } catch { return defaultValue; }
@@ -83,7 +77,7 @@
     return data;
   }
   const settings=sub=>({
-    subscription:sub.toJSON(), follows:read(followKey,everyone), leagues:read(leagueKey,Object.keys(choices)),
+    subscription:sub.toJSON(), follows:read(followKey,everyone),
   });
   function sync(){
     writes=writes.catch(()=>{}).then(async()=>{
@@ -108,20 +102,6 @@
       } catch { notify('Couldn’t sync alert preferences. Reopen Alerts to retry.'); }
     });
     return writes;
-  }
-  for(const [id,name] of Object.entries(choices)){
-    const label=document.createElement('label');
-    const input=document.createElement('input');
-    input.type='checkbox';
-    input.checked=read(leagueKey,Object.keys(choices)).includes(id);
-    input.name='alert-league';
-    input.value=id;
-    input.addEventListener('change',()=>{
-      save(leagueKey,[...leagueBox.querySelectorAll('input:checked')].map(item=>item.value));
-      sync();
-    });
-    label.append(input,document.createTextNode(name));
-    leagueBox.append(label);
   }
   button.addEventListener('click',()=>{
     updateButtons();

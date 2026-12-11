@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from collectors.sideboard_sources import get, html, match_text, riot
 
@@ -15,9 +16,15 @@ def highlight(label, name, detail):
     return dict(label=label, name=name, detail=detail)
 
 
-def result(source, sections, highlights=(), message='', ttl=60):
+def result(source, sections, highlights=(), message='', ttl=60, **scoreboard):
     return dict(source=source, sections=sections, highlights=list(highlights),
-                message=message, ttl=ttl if sections else 30)
+                message=message, ttl=ttl, **scoreboard)
+
+
+def team_score(pairs):
+    if len(pairs)!=2 or any(value is None or not str(value).isdigit() for _,value in pairs):
+        return ''
+    return ' · '.join(f'{name} {value}' for name,value in pairs)
 
 
 BASKETBALL_COLUMNS = ('MIN', 'PTS', 'REB', 'AST', 'FG', '3PT', 'FT', 'STL', 'BLK', 'TO', '+/-')
@@ -35,7 +42,7 @@ def basketball_score(stats):
     return round(pts+.4*fgm-.7*fga-.4*(fta-ftm)+.7*orb+.3*drb+stl+.7*ast+.7*blk-.4*pf-to, 1)
 
 
-def basketball_result(source, teams, warriors=False, ttl=60):
+def basketball_result(source, teams, warriors=False, ttl=60, **scoreboard):
     sections, highlights, scored = [], [], []
     for team, players in teams:
         rows = []
@@ -56,7 +63,7 @@ def basketball_result(source, teams, warriors=False, ttl=60):
     if scored:
         score, name, team, line = max(scored, key=lambda player: player[0])
         highlights.insert(0, highlight('Top performer', name, f'{team} · {score:g} Game Score · {line}'))
-    return result(source, sections, highlights, 'No player box score has been published.' if not sections else '', ttl)
+    return result(source, sections, highlights, 'No player box score has been published.' if not sections else '', ttl, **scoreboard)
 
 
 def nba(game_id):
@@ -77,8 +84,13 @@ def nba(game_id):
                     dnp += ' · '+str(athlete['reason'])
                 players.append((player['displayName'], stats, is_warriors and str(player.get('id')) == '3975', dnp))
         teams.append((team.get('shortDisplayName') or team['displayName'], players))
-    status = game['header']['competitions'][0]['status']['type'].get('state')
-    return basketball_result('ESPN', teams, warriors, ttl=86400 if status == 'post' else 30)
+    competition = game['header']['competitions'][0]
+    clock = competition['status']['type']
+    status = {'pre':'scheduled','in':'live','post':'final'}.get(clock.get('state'),'')
+    score = team_score([(side['team']['abbreviation'],side.get('score')) for side in competition['competitors']])
+    return basketball_result('ESPN', teams, warriors, ttl=86400 if status == 'final' and teams else 15,
+                             status=status, score=score if status in ('live','final') else '',
+                             clock=clock.get('shortDetail','') if status=='live' else '')
 
 
 def basketball_reference(game_id):
@@ -111,6 +123,18 @@ def uaap(event_id):
     doc = html(f'https://uaap.livestats.ph/tournaments/{tournament}?game_id={game_id}')
     score = next(doc.find('table'), None)
     names = [row.cells()[0].text() for row in score.find('tr') if row.cells()] if score else []
+    tile = next((a for a in doc.find('a','schedule-box')
+                 if parse_qs(urlsplit(a.attrs.get('href','')).query).get('game_id')==[game_id]), None)
+    status = ''
+    total = ''
+    clock = ''
+    if tile:
+        status = {'live':'live','final':'final','upcoming':'scheduled','scheduled':'scheduled'}.get(
+            match_text(tile,'schedule-details').lower(),'')
+        participants = [(match_text(team,'team'),team.text().removeprefix(match_text(team,'team')).strip())
+                        for team in tile.find(cls='scheduled-team')]
+        total = team_score(participants)
+        clock = match_text(tile,'live-details')
     teams = []
     for index, table in enumerate(doc.find('table', 'box-score')):
         rows = iter(table.find('tr'))
@@ -126,7 +150,8 @@ def uaap(event_id):
                 continue
             players.append((values['PLAYER'], values, False, ''))
         teams.append((names[index] if index < len(names) else f'Team {index+1}', players))
-    return basketball_result('UAAP LiveStats', teams, ttl=45)
+    return basketball_result('UAAP LiveStats', teams, ttl=300 if status=='final' and teams else 15,
+                             status=status, score=total if status in ('live','final') else '', clock=clock)
 
 
 def valorant(game_id):
@@ -161,7 +186,17 @@ def valorant(game_id):
         rating, acs, name, team = max(players)
         metric = f'{rating:.2f} VLR rating · {acs} ACS' if rating >= 0 else f'{acs} ACS'
         highlights.append(highlight('Top performer', name, f'{team} · {metric}' if team else metric))
-    return result('VLR.gg', sections, highlights, 'No series player stats have been published.' if not sections else '')
+    header = next(doc.find(cls='match-header-vs-score'), None)
+    status, score = '', ''
+    if header:
+        phase = match_text(header,'match-header-vs-note').lower()
+        status = {'live':'live','final':'final','upcoming':'scheduled'}.get(phase,'')
+        tally = re.fullmatch(r'(\d+)\s*:\s*(\d+)',match_text(header,'sp-hide'))
+        names = [match_text(team,'wf-title-med') for team in doc.find(cls='match-header-link-name')]
+        if tally and len(names)==2:
+            score = team_score(list(zip(names,tally.groups())))
+    return result('VLR.gg', sections, highlights, 'No series player stats have been published.' if not sections else '',
+                  ttl=86400 if status=='final' and sections else 15, status=status, score=score)
 
 
 def lol_frames(game_id, start):
@@ -201,25 +236,38 @@ def lol(match_id):
     match = riot('getEventDetails', '&id='+match_id)['event']['match']
     codes = {team['id']: team['code'] for team in match['teams']}
     games = [game for game in match['games'] if game['state'] in ('completed','inProgress','in_progress')][:5]
+    wins = [(team['code'],(team.get('result') or {}).get('gameWins')) for team in match['teams']]
+    score = team_score(wins)
+    needed = (match.get('strategy',{}).get('count') or 5)//2+1
+    if any(isinstance(value,int) and value>=needed for _,value in wins) or (
+            games and all(game['state'] in ('completed','unneeded') for game in match['games'])):
+        status = 'final'
+    else:
+        status = 'live' if games else 'scheduled'
     if not games:
-        return result('LoL Esports', [], message='No player stats have been published.')
+        return result('LoL Esports', [], message='No player stats have been published.', ttl=15, status=status, score=score)
     players = {}
     game_sections = []
+    current_score, current_leader = '', None
     with ThreadPoolExecutor(max_workers=min(5,len(games))) as pool:
         for game, data in zip(games, pool.map(lol_game, games)):
             if not data:
                 continue
             meta, frame = data
+            in_play = frame['gameState']!='finished'
+            kills_by_team, leaders = [], []
             for side in ('blue', 'red'):
                 rows = []
                 team = side+'Team'
                 team_meta = meta[team+'Metadata']
                 code = codes.get(team_meta['esportsTeamId'], side.title())
                 participants = {p['participantId']:p for p in frame[team]['participants']}
+                kills_by_team.append((code,frame[team].get('totalKills')))
                 for player in team_meta['participantMetadata']:
                     stats = participants[player['participantId']]
                     name = player['summonerName']
                     kills, deaths, assists = (stats[k] for k in ('kills','deaths','assists'))
+                    leaders.append(((kills+assists)/max(1,deaths),stats['totalGold'],name,code,kills,deaths,assists))
                     rows.append([name, player['championId'], kills, deaths, assists, stats['creepScore'], stats['totalGold']])
                     ident = code, player.get('esportsPlayerId') or name
                     total = players.setdefault(ident, [name, code, 0, 0, 0, 0])
@@ -227,17 +275,25 @@ def lol(match_id):
                         total[index] += value
                 game_sections.append(section(f"Game {game['number']} · {code}"+(' · live' if frame['gameState'] != 'finished' else ''),
                                              ('Player', 'Champion', 'K', 'D', 'A', 'CS', 'Gold'), rows))
+            if in_play:
+                current_score = f"Game {game['number']} kills · "+team_score(kills_by_team)
+                current_leader = (game['number'],max(leaders)) if leaders else None
     if not players:
-        return result('LoL Esports', [], message='No player stats have been published.')
+        return result('LoL Esports', [], message='No player stats have been published.', ttl=15, status=status, score=score)
     summaries = sorted(players.values(), key=lambda p: ((p[2]+p[4])/max(1,p[3]), p[5]), reverse=True)
     count = len(game_sections)//2
     name, code, k, d, a, _ = summaries[0]
     scope = f'{count} '+('game' if count == 1 else 'games')
     highlights = [highlight('Top performer', name, f'{code} · {k}/{d}/{a} K/D/A · {(k+a)/max(1,d):.2f} KDA over {scope}')] if k+a else []
+    if current_leader:
+        number,(kda,_,name,code,k,d,a) = current_leader
+        if k+a:
+            highlights = [highlight('Top performer',name,f'Game {number} · {code} · {k}/{d}/{a} K/D/A · {kda:.2f} KDA')]
     summary = section('Player totals · '+scope, ('Player', 'Team', 'K', 'D', 'A', 'Gold'), summaries)
     message = f'Stats available for {count} of {len(games)} games so far.' if count != len(games) else ''
     return result('LoL Esports', [summary, *game_sections], highlights, message,
-                  ttl=86400 if not message and all(game['state']=='completed' for game in games) else 30)
+                  ttl=86400 if status=='final' and not message else 15, status=status, score=score,
+                  gameScore=current_score)
 
 
 def skating(segment):

@@ -17,6 +17,7 @@ GEO = 'https://www.geoguessr.com/world-championship'
 UA_SCHEDULE = 'https://uaap.org/schedule'
 UA_STATS = 'https://uaap.livestats.ph'
 ATENEO = re.compile(r'\b(?:ateneo|admu|blue eagles)\b',re.I)
+VAL_FOLLOWS = {'sentinels':'sen','paper rex':'prx','t1':'t1val','team secret':'secret'}
 
 def event(status, title, detail, url, *, start=None, day=None, last=None, score=''):
     return {
@@ -48,9 +49,13 @@ def nba_live(now):
         url = next((x['href'] for x in game.get('links',[]) if 'summary' in x.get('rel',[])),
                    f"https://www.espn.com/nba/game/_/gameId/{game['id']}")
         if state['state']=='in' and -timedelta(minutes=30)<=now-start<=timedelta(hours=7):
-            scores = ' · '.join(f"{x['team']['abbreviation']} {x['score']}" for x in
-                                game['competitions'][0]['competitors'] if x.get('score') is not None)
-            out[game['id']] = event('live',game['name'],state.get('shortDetail','In progress'),url,start=start,score=scores)
+            teams = game['competitions'][0]['competitors']
+            scores = ' · '.join(f"{x['team']['abbreviation']} {x['score']}" for x in teams if x.get('score') is not None)
+            row = event('live',game['name'],state.get('shortDetail','In progress'),url,start=start,score=scores)
+            row['key'] = 'nba:'+str(game['id'])
+            if any(str(x['team']['id'])=='9' for x in teams):
+                row['ids'] = ['gsw']
+            out[game['id']] = row
         elif state['state']=='pre':
             out[game['id']] = event('scheduled',game['name'],'NBA',url,start=start)
     return visible(out.values(),now)
@@ -78,8 +83,11 @@ def valorant_live(now):
         status = match_text(node,'ml-status').upper()
         if status=='LIVE' and day and abs((day-now.date()).days)<=1:
             scores = [n.text() for n in node.find(cls='match-item-vs-team-score')]
-            rows.append(event('live',' vs '.join(teams),match_text(node,'match-item-event'),
-                              urljoin(VLR,link(node)),score='–'.join(scores)))
+            row = event('live',' vs '.join(teams),match_text(node,'match-item-event'),
+                        urljoin(VLR,link(node)),day=now.date(),score='–'.join(scores) if len(scores)==2 and all(s.isdigit() for s in scores) else '')
+            row['key'] = 'val:'+urlsplit(row['url']).path.split('/')[1]
+            row['ids'] = sorted({VAL_FOLLOWS[name.casefold()] for name in teams if name.casefold() in VAL_FOLLOWS})
+            rows.append(row)
         elif status=='UPCOMING' and day and day>=now.date():
             rows.append(event('scheduled',' vs '.join(teams),match_text(node,'match-item-event'),
                               urljoin(VLR,link(node)),day=day))
@@ -105,10 +113,14 @@ def lol_live(now):
         names = ' vs '.join(team['name'] for team in match['teams'])
         league = game['league']
         detail = league['name']+' · '+game['blockName']
+        score = ' · '.join(f"{team['code']} {team['result']['gameWins']}" for team in match['teams']
+                           if (team.get('result') or {}).get('gameWins') is not None)
         row = event('live' if state=='inProgress' else 'scheduled',names,detail,
-                    'https://lolesports.com/en-US/leagues/'+league['slug'],start=start)
+                    'https://lolesports.com/en-US/leagues/'+league['slug'],start=start,score=score)
         if match.get('id'):
             row['key'] = 'lol:'+str(match['id'])
+        if any(team['code']=='T1' for team in match['teams']):
+            row['ids'] = ['t1lol']
         rows.append(row)
     return visible(rows,now,10)
 
@@ -306,8 +318,15 @@ def ua_scoreboards():
         return [item for board in pool.map(rounds,active) for item in board]
 
 def uaap_live(now):
-    return [event('live',' vs '.join(names),sport+' · '+clock,url,score='–'.join(scores))
-            for names,scores,sport,state,url,clock in ua_scoreboards() if state=='live']
+    rows = []
+    for names,scores,sport,state,url,clock in ua_scoreboards():
+        if state!='live':
+            continue
+        row = event('live',' vs '.join(names),sport+' · '+clock,url,day=now.date(),score='–'.join(scores))
+        if any(ATENEO.search(name) for name in names):
+            row['ids'] = ['ateneo']
+        rows.append(row)
+    return rows
 
 def uaap_calendar(now):
     return visible([game for _,game in ua_schedule(now)],now,12)
@@ -377,6 +396,9 @@ def saint_jude_wncaa(now):
         elif match['status']=='upcoming' and start>=now:
             rows.append(card('saintjude','upcoming',start.date(),title,detail,WNCAA,
                              note=match.get('venue') or 'WNCAA schedule',start=start))
+        elif match['status'] in ('live','in_progress') and timedelta()<=now-start<=timedelta(hours=7):
+            score = f"{match['home_score']}–{match['away_score']}" if all(match.get(k) is not None for k in ('home_score','away_score')) else ''
+            rows.append(card('saintjude','live',start.date(),title,detail,WNCAA,score,'Live',start=start))
     return grade(rows,now)
 
 def official_youtube_live(now, handle, title_filter):

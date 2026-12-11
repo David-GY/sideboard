@@ -22,7 +22,7 @@
 #alerts-dialog{color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:12px;width:min(480px,calc(100% - 28px));padding:20px;max-height:calc(100dvh - 28px);overflow:auto}
 #alerts-dialog::backdrop{background:#0b0d17bb}.dialog-head,.dialog-actions{display:flex;align-items:center;gap:8px;justify-content:space-between}.dialog-actions{flex-wrap:wrap;justify-content:flex-start;margin-top:15px}.dialog-actions button{font-size:14px}.dialog-close{padding:4px 12px}.settings-label{display:block;font-size:14px;font-weight:650;margin:12px 0 4px}
 #alerts-code{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px 10px}
-#alert-status{margin-top:10px;color:var(--accent);font-size:14px;min-height:1.5em}#alert-leagues{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;margin-top:4px}#alert-leagues label{font-size:14px;display:flex;align-items:center;gap:8px;min-height:35px}#alert-leagues input{width:17px;height:17px;accent-color:var(--accent);flex:none}
+#alert-status{margin-top:10px;color:var(--accent);font-size:14px;min-height:1.5em}
 @media(max-width:390px){.site-nav{gap:9px}.alert-button{padding-inline:7px}.top{gap:8px}.brand{font-size:19px}.mark{margin-right:5px}}
 @media(max-width:760px){
   .layout>section{min-width:0}
@@ -43,6 +43,9 @@
 .event-expand .stats-panel{border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px;background:var(--panel)}
 .league-event .stats-panel{padding:9px 0 14px}
 .stats-panel h4{margin:0;color:var(--text);font-size:14px}
+.stats-scoreboard{margin:8px 0 10px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.stats-scoreboard b{display:block;font-size:18px;line-height:1.3;font-variant-numeric:tabular-nums}
+.stats-scoreboard small{display:block}
 .stats-highlights{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px;margin:8px 0 10px}
 .stats-highlight{min-width:0;background:var(--bg);border:1px solid var(--line);border-inline-start:3px solid var(--sport);border-radius:6px;padding:8px 10px}
 .stats-highlight span,.stats-highlight b,.stats-highlight small{display:block}
@@ -91,12 +94,10 @@
 </main>
 <dialog id="alerts-dialog" aria-labelledby="alert-title">
   <div class="dialog-head"><h2 id="alert-title">Alerts</h2><form method="dialog"><button class="dialog-close" aria-label="Close alerts">Close</button></form></div>
-  <p class="muted">Get a reminder before a followed team or athlete starts and an alert when a selected league goes live.</p>
+  <p class="muted">Get a reminder before a team or athlete you follow starts, and an alert when their event is confirmed live.</p>
   <label class="settings-label" id="alerts-code-row">Device setup code
     <input id="alerts-code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
   </label>
-  <p class="settings-label" id="league-alerts-label">League alerts</p>
-  <div id="alert-leagues" role="group" aria-labelledby="league-alerts-label"></div>
   <div class="dialog-actions">
     <button id="alerts-enable" type="button">Enable alerts</button>
     <button id="alerts-test" type="button" hidden>Send test</button>
@@ -212,7 +213,7 @@ const formatMonth=new Intl.DateTimeFormat('en',{month:'short',timeZone:'UTC'});
 const formatManilaTime=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Manila'});
 const formatUpdate=new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'Asia/Manila'});
 function isUpcoming(event){
-  if(event.view==='result') return true;
+  if(event.view==='result'||event.view==='live') return true;
   const end=event.start || (event.until||event.date)+'T23:59:59+08:00';
   return !end || Date.now()<Date.parse(end);
 }
@@ -227,6 +228,11 @@ function sourceUrl(value){
   return '';
 }
 const statsCache=new Map();
+const eventRows=new WeakMap();
+const LIVE_REFRESH_MS=25000;
+const liveRow=row=>row.view==='live'||row.status==='live';
+const scheduledRow=row=>row.view==='upcoming'||row.status==='scheduled';
+const startedRow=row=>scheduledRow(row)&&Boolean(row.start)&&Date.parse(row.start)<=Date.now();
 function statsRequest(row){
   const key=String(row.key||'').match(/^lol:(\d+)$/);
   if(key) return ['lol',key[1]];
@@ -244,6 +250,9 @@ function statsRequest(row){
   if(host==='lichess.org'&&(match=pathname.match(/^\/broadcast\/[^/]+\/[^/]+\/([A-Za-z0-9]{8})\/?$/))) return ['chess',match[1]];
   return null;
 }
+function eventKey(row){
+  return statsRequest(row)?.join(':')||row.key||[row.url,row.title,row.detail,row.start||row.date||row.day].join('|');
+}
 function eventDetails(key,summary,rowByKey,row){
   rowByKey.set(key,row);
   return '<details class="'+(row.view?'event-expand':'league-event')+'" data-stats-key="'+escapeHtml(key)+'">'+summary+
@@ -257,18 +266,26 @@ function statsTable({title,columns,rows}){
     escapeHtml(title)+'</caption><thead><tr>'+heading+'</tr></thead><tbody>'+contents+'</tbody></table></div>';
 }
 function displayStats(panel,row,data={},message=''){
-  const scheduled=row.view==='upcoming'||row.status==='scheduled';
+  const isFinal=data.status==='final'||row.view==='result';
+  const live=!isFinal&&(data.status==='live'||liveRow(row));
+  const scheduled=!isFinal&&!live&&scheduledRow(row);
+  const score=data.score||row.score;
   const warriors=row.ids?.includes('gsw')||Boolean(row.category==='nba'&&/\bWarriors\b/i.test(row.title));
   const highlights=[...(data.highlights||row.highlights||[])];
   if(warriors&&!highlights.some(item=>item.label==='Warriors spotlight')){
     highlights.push({label:'Warriors spotlight',name:'Stephen Curry',
       detail:scheduled?'Event stats will appear when available.':message==='Loading stats…'?'Loading his stat line…':'No stat line available for this event.'});
   }
-  const metrics=row.metrics||(!scheduled&&row.value?[['Result',row.value]]:row.score?[['Score',row.score]]:[]);
+  const metrics=row.metrics||(!scheduled&&!score&&row.value?[['Result',row.value]]:[]);
   const url=sourceUrl(row.url);
   const source=url?'<a class="stats-source" href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer">'+
     escapeHtml(data.source?'Open '+data.source+' event source':'Open event source')+' ↗</a>':'';
-  const markup='<h4>Event stats</h4>'+
+  const phase=isFinal?'Final score':live?'Live score':'Score';
+  const scoreboard=(score||data.gameScore||live)?'<div class="stats-scoreboard" aria-live="polite"><small'+
+    (live?' class="live-pill"':'')+'>'+phase+(data.clock?' · '+escapeHtml(data.clock):'')+'</small><b>'+
+    escapeHtml(score||(!data.gameScore?'Awaiting score':''))+'</b>'+
+    (data.gameScore?'<small>'+escapeHtml(data.gameScore)+'</small>':'')+'</div>':'';
+  const markup='<h4>Event stats</h4>'+scoreboard+
     (highlights.length?'<div class="stats-highlights">'+highlights.map(item=>'<div class="stats-highlight"><span>'+
       escapeHtml(item.label)+'</span><b>'+escapeHtml(item.name)+'</b><small>'+escapeHtml(item.detail)+'</small></div>').join('')+'</div>':'')+
     (metrics.length?'<dl class="stats-metrics">'+metrics.map(([label,value])=>'<div><dt>'+escapeHtml(label)+
@@ -276,19 +293,26 @@ function displayStats(panel,row,data={},message=''){
     (message||data.message?'<p class="stats-message" role="status">'+escapeHtml(message||data.message)+'</p>':'')+
     (data.sections||row.sections||[]).map(statsTable).join('')+source;
   if(panel.realizedMarkup!==markup){
+    const previous=[...panel.querySelectorAll('.stats-table')];
+    const scroll=new Map(previous.map(table=>[table.getAttribute('aria-label'),table.scrollLeft]));
+    const focus=previous.indexOf(document.activeElement);
     panel.innerHTML=markup;
     panel.realizedMarkup=markup;
+    const next=[...panel.querySelectorAll('.stats-table')];
+    for(const table of next) table.scrollLeft=scroll.get(table.getAttribute('aria-label'))||0;
+    if(focus>=0) next[focus]?.focus({preventScroll:true});
   }
 }
 async function readStats(row,panel){
   const request=statsRequest(row);
-  if(row.view==='upcoming'||row.status==='scheduled'){
+  if(scheduledRow(row)&&!startedRow(row)){
     displayStats(panel,row,{},'Event stats will appear when the source publishes them.');
     return;
   }
   if(!request||!served||!config.push){
     const place=row.category==='climb'&&row.note==='Published athlete placement';
-    displayStats(panel,row,{},row.metrics||row.sections||place?'':row.note&&row.value?row.note:'No additional event stats available.');
+    displayStats(panel,row,{},row.metrics||row.sections||place?'':liveRow(row)?'Player stats are unavailable from this source.':
+      row.note&&row.value?row.note:'No additional event stats available.');
     return;
   }
   const key=request.join(':');
@@ -307,9 +331,32 @@ async function readStats(row,panel){
   if(!panel.childElementCount) displayStats(panel,row,{},'Loading stats…');
   try {
     const data=await entry.promise;
-    if(panel.isConnected) displayStats(panel,row,data);
+    if(panel.isConnected){
+      panel.statsData=data;
+      displayStats(panel,eventRows.get(panel)||row,data);
+    }
   } catch {
-    if(panel.isConnected) displayStats(panel,row,{},'Could not load player stats. Reopen this card to retry.');
+    if(panel.isConnected){
+      const current=eventRows.get(panel)||row;
+      displayStats(panel,current,panel.statsData,liveRow(current)||startedRow(current)?
+        'Refresh delayed. Trying again automatically.':'Could not load player stats. Reopen this card to retry.');
+    }
+  }
+}
+function openedRows(container){
+  return [...container.querySelectorAll('[data-stats-key][open]')].filter(card=>!card.parentElement.closest('details:not([open])'))
+    .map(card=>eventRows.get(card.querySelector('.stats-panel'))).filter(Boolean);
+}
+function preserveEvent(row){
+  return (liveRow(row)||startedRow(row))&&statsRequest(row)&&Date.now()-(row.retainedAt||Date.now())<8*3600000;
+}
+function refreshOpenStats(){
+  if(document.hidden) return;
+  for(const card of document.querySelectorAll('[data-stats-key][open]')){
+    if(card.parentElement.closest('details:not([open])')) continue;
+    const panel=card.querySelector('.stats-panel');
+    const row=eventRows.get(panel);
+    if(row&&(liveRow(row)||startedRow(row))&&panel.statsData?.status!=='final') readStats(row,panel);
   }
 }
 function replaceEvents(container,markup,rowByKey){
@@ -327,8 +374,10 @@ function replaceEvents(container,markup,rowByKey){
       if(active===prior.firstElementChild) card.firstElementChild.focus({preventScroll:true});
       else if(panel.contains(active)) active.focus({preventScroll:true});
     }
+    const panel=card.querySelector('.stats-panel');
+    eventRows.set(panel,row);
     card.addEventListener('toggle',()=>{
-      if(card.open) readStats(row,card.querySelector('.stats-panel'));
+      if(card.open) readStats(row,panel);
     });
   }
 }
@@ -337,14 +386,15 @@ function currentEvents(){
   const covered=Object.fromEntries(['upcoming','result'].map(type=>[type,new Set()]));
   for(const feed of feeds){
     if(!feed.updated) continue;
-    for(const type of feed.views) for(const id of feed.ids) covered[type].add(id);
+    for(const type of feed.views) if(covered[type]) for(const id of feed.ids) covered[type].add(id);
     for(const event of feed.events){
       if(!event.ids.length||event.ids.some(id=>!Object.hasOwn(roster,id))) continue;
-      const key=event.key||[event.url,event.date,event.view,...event.ids].join('|');
+      if(liveRow(event)&&Date.now()-Date.parse(event.observed||feed.updated)>12*60000) continue;
+      const key=eventKey(event);
       const previous=byKey.get(key);
-      // Related Valorant team pages can update at different times.
-      if(previous?.view==='result'&&event.view==='upcoming') continue;
-      if(!previous||event.view==='result'||event.start) byKey.set(key,event);
+      const priority={upcoming:0,live:1,result:2};
+      if(!previous||priority[event.view]>priority[previous.view]||
+          event.view===previous.view&&(event.view==='result'||event.start)) byKey.set(key,event);
     }
   }
   const fallback=snapshot.filter(event=>event.retain||event.ids.every(id=>!covered[event.view].has(id)));
@@ -396,11 +446,24 @@ function render(){
   query('#subtitle').textContent=followed.size+' follows across '+new Set([...followed].map(id=>roster[id][1])).size+' categories';
   for(const b of filters.children) b.setAttribute('aria-pressed',b.dataset.sport===sport);
   for(const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed',b.dataset.view===view);
-  query('#feed-title').textContent=view==='upcoming'?'On the calendar':'Recorded results';
   const activeInView=[...followed].filter(id=>sport==='all'||roster[id][1]===sport);
-  const visible=currentEvents().filter(e=>e.view===view&&e.ids.some(id=>activeInView.includes(id))&&isUpcoming(e));
+  const feed=query('#events');
+  const isFollowed=e=>e.ids.some(id=>activeInView.includes(id));
+  const current=currentEvents();
+  const visible=current.filter(e=>(e.view===view||view==='upcoming'&&liveRow(e))&&isFollowed(e)&&isUpcoming(e));
+  if(view==='upcoming'){
+    const shown=new Set(visible.map(eventKey));
+    for(const row of openedRows(feed)){
+      if(isFollowed(row)&&preserveEvent(row)&&!shown.has(eventKey(row))){
+        visible.push({...row,retainedAt:row.retainedAt||Date.now()});
+        shown.add(eventKey(row));
+      }
+    }
+  }
+  const hasLive=visible.some(e=>liveRow(e)&&!e.retainedAt);
+  query('#feed-title').textContent=view==='result'?'Recorded results':hasLive?'Live and upcoming':'On the calendar';
   const order=view==='upcoming'?1:-1;
-  visible.sort((a,b)=>order*((a.date+(a.start||'')).localeCompare(b.date+(b.start||''))));
+  visible.sort((a,b)=>Number(liveRow(b))-Number(liveRow(a))||order*((a.date+(a.start||'')).localeCompare(b.date+(b.start||''))));
   const missing=activeInView.filter(id=>!visible.some(e=>e.ids.includes(id)))
     .map(id=>id==='t1lol'?'T1 (League of Legends)':id==='t1val'?'T1 (Valorant)':roster[id][0]);
   const coverage=query('#coverage');
@@ -408,19 +471,18 @@ function render(){
   coverage.textContent=served?'No upcoming listing found for '+missing.join(', ')+'. Check the links in Following for coverage beyond these feeds.':
     'No upcoming date captured for '+missing.join(', ')+'. Check the links in Following for updates.';
   query('#feed-count').textContent=visible.length+' '+(visible.length===1?'event':'events');
-  const feed=query('#events');
   const rowByKey=new Map();
   const markup=visible.map(e=>{
     const category=roster[e.ids[0]][1];
     const [label,color]=sports[category];
     const names=e.ids.filter(id=>followed.has(id)).map(id=>roster[id][0]).join(' / ');
-    const value=e.start?formatManilaTime.format(new Date(e.start)):e.value;
-    const note=e.snapshot&&served?e.note+' · Saved snapshot':e.note;
+    const value=liveRow(e)?e.score||e.value||'':e.start&&e.view==='upcoming'?formatManilaTime.format(new Date(e.start)):e.value;
+    const note=e.retainedAt?'Stats open':e.snapshot&&served?e.note+' · Saved snapshot':e.note;
     const dateLabel=e.date?'<time class="date" datetime="'+escapeHtml(e.start||e.date)+'"><small>'+formatMonth.format(new Date(e.date))+'</small><b>'+Number(e.date.slice(-2))+'</b><small>'+escapeHtml(e.date.slice(0,4))+'</small></time>':'<span class="date undated">Date unavailable</span>';
-    const key=e.key||[e.title,e.detail,e.date,e.start,e.view].join('|');
+    const key=eventKey(e);
     const summary='<summary class="event">'+dateLabel+'<div><div class="context">'+label+' · '+names+'</div><h3>'+escapeHtml(e.title)+
       '</h3><p class="muted">'+escapeHtml(e.detail)+'</p></div><div class="outcome"><b>'+escapeHtml(value)+
-      '</b><small>'+escapeHtml(note)+'</small><span class="sr-only">Event stats</span></div></summary>';
+      '</b><small'+(liveRow(e)&&!e.retainedAt?' class="live-pill"':'')+'>'+escapeHtml(note)+'</small><span class="sr-only">Event stats</span></div></summary>';
     return '<div style="--sport:'+color+'">'+eventDetails(key,summary,rowByKey,{...e,category})+'</div>';
   }).join('') || '<p class="empty">'+(followed.size?'No '+(view==='upcoming'?'upcoming events':'results')+' found for your selected follows. Try another sport or open a source from Following.':'Use the + buttons in Following to add teams or athletes back to your feed.')+'</p>';
   replaceEvents(feed,markup,rowByKey);
@@ -462,7 +524,7 @@ const leagues={
 const leagueDate=new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',timeZone:'UTC'});
 const leagueDay=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Manila'});
 function leagueRow(row,today,category,rowByKey){
-  const label=row.status==='live'?'Live':row.status==='window'?'Event window':row.day===today?'Today':'Scheduled';
+  const label=row.retainedAt?'Stats open':row.status==='live'?'Live':row.status==='window'?'Event window':row.day===today?'Today':'Scheduled';
   let time=row.day?leagueDate.format(new Date(row.day)):'';
   if(row.last&&row.last!==row.day) time+='–'+leagueDate.format(new Date(row.last));
   if(row.start) time+=' · '+formatManilaTime.format(new Date(row.start));
@@ -470,13 +532,14 @@ function leagueRow(row,today,category,rowByKey){
     '</small></div><div class="league-time"><span>'+label+'</span>'+
     (row.status==='live'&&row.score?'<br><strong>'+escapeHtml(row.score)+'</strong>':time?'<br>'+escapeHtml(time):'')+
     '<span class="sr-only">Event stats</span></div></summary>';
-  const key=category+'|'+(row.key||[row.title,row.start,row.day,row.url].join('|'));
+  const key=category+'|'+eventKey(row);
   return eventDetails(key,summary,rowByKey,{...row,category});
 }
 function renderLeagues(){
   const now=Date.now();
   const today=leagueDay.format(now);
   const grid=query('#league-grid');
+  const open=openedRows(grid);
   const expanded=new Set([...grid.querySelectorAll('.league-more[open]')].map(el=>el.closest('section').id));
   const groups=Object.entries(leagues).map(([id,[label,color,url]])=>{
     const sources=feeds.filter(source=>source.ids.includes(id));
@@ -485,19 +548,22 @@ function renderLeagues(){
     const seen=new Set();
     for(const source of sources){
       for(const row of source.events||[]){
-        const key=[row.title,row.start,row.day,row.status].join('|');
-        if(seen.has(key)) continue;
+        const key=eventKey(row);
         if(row.status==='live'){
           if(connection!=='online'||!recent(source)) continue;
-          live.push(row);
+          if(!live.some(other=>eventKey(other)===key)) live.push(row);
         } else {
           if(row.day&&(row.last||row.day)<today) continue;
-          schedule.push(row);
+          if(!seen.has(key)) schedule.push(row);
         }
         seen.add(key);
       }
     }
-    schedule.sort((a,b)=>(a.day+(a.start||'')).localeCompare(b.day+(b.start||'')));
+    const liveKeys=new Set(live.map(eventKey));
+    const upcoming=schedule.filter(row=>!liveKeys.has(eventKey(row)));
+    const retained=open.filter(row=>row.category===id&&!seen.has(eventKey(row))&&preserveEvent(row))
+      .map(row=>({...row,retainedAt:row.retainedAt||now}));
+    upcoming.sort((a,b)=>(a.day+(a.start||'')).localeCompare(b.day+(b.start||'')));
     const canVerify=sources.some(source=>source.views.includes('live')&&recent(source));
     const loading=sources.some(source=>source.loading)||(!feeds.length&&connection==='checking');
     const trouble=sources.some(source=>source.error)||connection==='offline';
@@ -508,7 +574,7 @@ function renderLeagues(){
       id==='climb'||id==='skate'?'Published calendar available. Live broadcast status is unavailable.':
       canVerify?(id==='uaap'?'No live game reported by the basketball scoreboard.':'Nothing live reported by the connected source.'):
       'Live status is unavailable.';
-    return {id,label,color,url,live,schedule,status};
+    return {id,label,color,url,live,schedule:upcoming,retained,status};
   }).sort((a,b)=>Number(b.live.length>0)-Number(a.live.length>0));
   const total=groups.reduce((sum,group)=>sum+group.live.length,0);
   const loading=served&&(connection==='checking'||feeds.some(source=>source.loading));
@@ -516,13 +582,13 @@ function renderLeagues(){
     loading?'Checking live scores and schedules…':!served?'Open Start Sideboard.cmd for live updates.':
     connection==='offline'?'The local update service is unavailable.':'No confirmed live events in the feeds checked.';
   const rowByKey=new Map();
-  const markup=groups.map(({id,label,color,url,live,schedule,status})=>{
+  const markup=groups.map(({id,label,color,url,live,schedule,retained,status})=>{
     const section='league-'+id;
     const preview=schedule.slice(0,2);
     const more=schedule.slice(2);
     return '<section class="league-card" id="'+section+'" style="--sport:'+color+'"><div class="league-head"><h2>'+label+'</h2>'+
       (live.length?'<span class="live-pill">● '+live.length+' live</span>':'')+'</div><p class="league-empty">'+escapeHtml(status)+'</p>'+
-      [...live,...preview].map(row=>leagueRow(row,today,id,rowByKey)).join('')+
+      [...live,...retained,...preview].map(row=>leagueRow(row,today,id,rowByKey)).join('')+
       (more.length?'<details class="league-more" '+(expanded.has(section)?'open':'')+'><summary>'+more.length+' more scheduled</summary>'+more.map(row=>leagueRow(row,today,id,rowByKey)).join('')+'</details>':'')+
       '<footer><a href="'+url+'" target="_blank" rel="noopener noreferrer">Open source ↗</a></footer></section>';
   }).join('');
@@ -531,6 +597,9 @@ function renderLeagues(){
 const renderPage=isLeaguePage?renderLeagues:render;
 renderPage();
 if(served){
+  setInterval(refreshOpenStats,LIVE_REFRESH_MS);
+  document.addEventListener('visibilitychange',refreshOpenStats);
+  window.addEventListener('online',refreshOpenStats);
   async function readFeed(endpoint){
     try{
       const response=await fetch(endpoint,{cache:'no-store',signal:AbortSignal.timeout(8000)});

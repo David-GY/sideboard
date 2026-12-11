@@ -131,12 +131,13 @@ def records_with(source, marker):
             yield value
 
 def grade(rows, now, result_limit=12, upcoming_limit=14):
+    rows = list(rows)
     recent = sorted((r for r in rows if r['view']=='result' and r['date']<=now.date().isoformat()),
                     key=lambda r:(r['date'],r.get('start','')), reverse=True)[:result_limit]
     future = sorted((r for r in rows if r['view']=='upcoming' and
                     (r.get('until',r['date'])>=now.date().isoformat())),
                     key=lambda r:(r['date'],r.get('start','')))[:upcoming_limit]
-    return recent+future
+    return [r for r in rows if r['view']=='live']+recent+future
 
 def warriors(now):
     season = now.year + (now.month>=8)
