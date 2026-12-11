@@ -346,7 +346,8 @@ function renderLeagues(){
     const status=!served?'Start Sideboard to check events.':
       live.length?'Confirmed by '+sources.filter(source=>source.events?.some(row=>row.status==='live')&&recent(source)).map(source=>source.source).join(', '):
       loading?'Checking sources…':!canVerify&&trouble?'A source could not be checked. Showing saved schedules where available.':
-      id==='climb'||id==='skate'?'Calendar coverage. Live status is unavailable.':
+      (id==='climb'||id==='skate')&&canVerify?'No live broadcast reported by the official channel.':
+      id==='climb'||id==='skate'?'Published calendar available. Live broadcast status is unavailable.':
       canVerify?(id==='uaap'?'No live game reported by the basketball scoreboard.':'Nothing live reported by the connected source.'):
       'Live status is unavailable.';
     return {id,label,color,url,live,schedule,status};
@@ -393,4 +394,3 @@ if(served){
 <script src="./sideboard-web.js" defer></script>
 </body>
 </html>
-

@@ -6,6 +6,7 @@ import json
 import re
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 PHT = timezone(timedelta(hours=8))
 NBA = 'https://www.espn.com/nba/team/schedule/_/name/gs'
@@ -139,8 +140,11 @@ def grade(rows, now, result_limit=12, upcoming_limit=14):
 
 def warriors(now):
     season = now.year + (now.month>=8)
-    url = f'{NBA}/season/{season}'
-    doc = html(url)
+    url = f'{NBA}/season/{season}?country=us'
+    try:
+        doc = html(url)
+    except OSError:
+        return warriors_reference(now,season)
     data = '\n'.join(n.raw() for n in doc.find('script'))
     rows = []
     seen = set()
@@ -165,7 +169,39 @@ def warriors(now):
         elif game['status']['state']=='pre':
             rows.append(card('gsw','upcoming',tip.date(),title,detail,game_url,note='Tipoff (PHT)',start=tip))
     if not rows:
-        raise ValueError('No Warriors fixtures in source response')
+        return warriors_reference(now,season)
+    return grade(rows,now)
+
+def warriors_reference(now,season):
+    reference = 'https://www.basketball-reference.com'
+    url = f'{reference}/teams/GSW/{season}_games.html'
+    eastern = ZoneInfo('America/New_York')
+    rows = []
+    for tr in html(url).find('tr'):
+        nodes = {c.attrs.get('data-stat'):c for c in tr.cells()}
+        if not {'date_game','opp_name','game_start_time'}.issubset(nodes):
+            continue
+        game_day = nodes['date_game'].text()
+        opponent = nodes['opp_name'].text()
+        if not game_day or not opponent:
+            continue
+        value = {key:item.text() for key,item in nodes.items()}
+        day = datetime.strptime(game_day,'%a, %b %d, %Y').date()
+        time = value.get('game_start_time','')
+        moment = datetime.strptime(time.upper()+'M','%I:%M%p').time() if re.fullmatch(r'\d{1,2}:\d\d[ap]',time) else None
+        start = datetime.combine(day,moment,eastern).astimezone(PHT) if moment else None
+        title = 'Warriors '+('at' if value.get('game_location')=='@' else 'vs')+' '+opponent
+        box = next((link(a) for a in tr.find('a') if link(a).startswith('/boxscores/') and link(a).endswith('.html')),'')
+        game_url = urljoin(reference,box) if box and value.get('game_result') else url
+        if value.get('game_result') in ('W','L') and value.get('pts') and value.get('opp_pts'):
+            score = f"{value['game_result']} {value['pts']}–{value['opp_pts']}"
+            rows.append(card('gsw','result',start.date() if start else day,title,'NBA · Basketball Reference',
+                             game_url,score,'Final'))
+        elif (start and start>now) or (not start and day>=now.date()):
+            rows.append(card('gsw','upcoming',start.date() if start else day,title,'NBA · Basketball Reference',
+                             game_url,'' if start else 'Time TBA','Tipoff (PHT)' if start else 'Schedule',start=start))
+    if not rows:
+        raise ValueError('Warriors schedule and results unavailable')
     return grade(rows,now)
 
 VAL_TEAMS = {'sen':'2/sentinels','prx':'624/paper-rex','t1val':'14/t1','secret':'6199/team-secret'}
@@ -295,7 +331,26 @@ def f1_schedule(now):
                              urljoin(F1,href),label[3],'Race weekend · Driver entry subject to change',until=last))
     if not rows:
         raise ValueError('Formula 1 calendar not recognized')
-    return grade(rows,now,upcoming_limit=8)
+    calendar = grade(rows,now,upcoming_limit=8)
+    def race_sessions(row):
+        try:
+            stream = next_stream(html(row['url']))
+            sessions = {}
+            for session in records_with(stream,'shortName'):
+                name = session.get('shortName')
+                if name not in {'Race','Sprint','Qualifying'} or not session.get('gmtOffset'):
+                    continue
+                start = stamp(session['startTime']+session['gmtOffset'])
+                if start>=now:
+                    sessions[name] = card('lewis','upcoming',start.date(),row['title']+' · '+name,
+                                          'Formula 1 · Published session time',row['url'],
+                                          note='Session start (PHT)',start=start)
+            return list(sessions.values()) or [row]
+        except (OSError,KeyError,ValueError):
+            return [row]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        timed = [r for batch in pool.map(race_sessions,calendar[:2]) for r in batch]
+    return grade(timed+calendar[2:],now,upcoming_limit=12)
 
 RIOT_GATEWAY = 'https://esports-api.lolesports.com/persisted/gw'
 # This is the published LoL Esports web-client identifier. It is shared by the

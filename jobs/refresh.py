@@ -16,8 +16,14 @@ LIVE_LABELS = {
     'nba':'NBA','climb':'Bouldering','skate':'Women’s figure skating','chess':'Chess',
     'lol':'League of Legends','geo':'GeoGuessr','val':'Valorant','uaap':'UAAP',
 }
+FOLLOW_LABELS = {
+    'gsw':'Warriors','tomoa':'Tomoa Narasaki','japan':'Japan bouldering','ami':'Ami Nakai',
+    't1lol':'T1 LoL','lewis':'Lewis Hamilton','sen':'Sentinels','prx':'Paper Rex',
+    't1val':'T1 Valorant','secret':'Team Secret','ateneo':'Ateneo','saintjude':'Saint Jude',
+}
 LEAD = timedelta(minutes=15)
 LIVE_TTL = timedelta(minutes=12)
+STREAM_CALENDARS = {'league:climb-stream':'league:climb','league:skate-stream':'league:skate'}
 
 def read(path, default):
     try:
@@ -40,7 +46,12 @@ def refresh(previous, now):
             state = old
         else:
             try:
-                state = {'events':adapter(now),'checked':now.isoformat(),'updated':now.isoformat()}
+                calendar = previous.get(STREAM_CALENDARS.get(key),{})
+                day = now.date().isoformat()
+                off_day = calendar.get('events') and not calendar.get('error') and not any(
+                    row.get('day') and row['day']<=day<=(row.get('last') or row['day']) for row in calendar['events'])
+                events = [] if off_day else adapter(now)
+                state = {'events':events,'checked':now.isoformat(),'updated':now.isoformat()}
                 print(f'{key}: {len(state["events"])} rows',flush=True)
             except Exception as exc:
                 print(f'{key}: {type(exc).__name__}',flush=True)
@@ -82,8 +93,9 @@ def candidates(feeds, now, delivered):
                     continue
                 match = str(row.get('key') or row['url'])
                 event_id = identifier('start',','.join(sorted(row['ids'])),match,row['title'],row['start'])
+                name = ' / '.join(FOLLOW_LABELS.get(id,id) for id in row['ids'])
                 alert = {'id':event_id,'kind':'start','ids':row['ids'],'page':'watchlist',
-                         'title':'Coming up on Sideboard','body':f"{row['title']} · {start.strftime('%I:%M %p').lstrip('0')} PHT"[:210],
+                         'title':f'{name} starts soon'[:100],'body':f"{row['title']} · {start.strftime('%I:%M %p').lstrip('0')} PHT"[:210],
                          'ttl':int((start-now).total_seconds())}
             if event_id not in delivered:
                 out[event_id] = alert

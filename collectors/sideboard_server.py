@@ -13,8 +13,8 @@ from sideboard_sources import (
     t1_lol, climb_profile, climb_schedule, ami_skating,
 )
 from sideboard_leagues import (
-    ateneo_schedule, ateneo_scores, boulder_calendar, chess_live, chess_online, geoguessr_live,
-    lol_live, nba_live, saint_jude_wncaa, skating_women, uaap_calendar, uaap_live, valorant_live,
+    ateneo_schedule, ateneo_scores, boulder_broadcast, boulder_calendar, chess_live, chess_online, geoguessr_live,
+    lol_live, nba_live, saint_jude_wncaa, skating_women, uaap_calendar, uaap_live, valorant_live, women_skating_broadcast,
 )
 
 BASE = Path(__file__).resolve().parent
@@ -34,7 +34,9 @@ FEEDS = {
     'saint-jude': ('WNCAA competition catalog', ['saintjude'], saint_jude_wncaa, 30, ('upcoming','result')),
     'league:nba': ('ESPN', ['nba'], nba_live, 2, ('live','scheduled')),
     'league:climb': ('World Climbing', ['climb'], boulder_calendar, 30, ('scheduled',)),
+    'league:climb-stream': ('World Climbing official broadcasts', ['climb'], boulder_broadcast, 5, ('live',)),
     'league:skate': ('ISU', ['skate'], skating_women, 15, ('scheduled',)),
+    'league:skate-stream': ('ISU official broadcasts', ['skate'], women_skating_broadcast, 5, ('live',)),
     'league:chess': ('Lichess Broadcast', ['chess'], chess_live, 2, ('live','scheduled')),
     'league:chess-online': ('Chess.com broadcast schedule', ['chess'], chess_online, 15, ('scheduled',)),
     'league:lol': ('LoL Esports', ['lol'], lol_live, 2, ('live','scheduled')),

@@ -375,3 +375,40 @@ def saint_jude_wncaa(now):
             rows.append(card('saintjude','upcoming',start.date(),title,detail,WNCAA,
                              note=match.get('venue') or 'WNCAA schedule',start=start))
     return grade(rows,now)
+
+def official_youtube_live(now, handle, title_filter):
+    channel = 'https://www.youtube.com/@'+handle+'/streams'
+    raw = get(channel)
+    embedded = re.search(r'\bytInitialData\s*=\s*(\{)',raw)
+    if not embedded:
+        raise ValueError('Official broadcast listing unavailable')
+    data,_ = json.JSONDecoder().raw_decode(raw[embedded.start(1):])
+    rows = {}
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node,list):
+            stack.extend(node)
+        elif isinstance(node,dict):
+            stack.extend(node.values())
+            for key in ('lockupViewModel','videoRenderer','gridVideoRenderer'):
+                item = node.get(key)
+                if not isinstance(item,dict):
+                    continue
+                title = (item.get('metadata',{}).get('lockupMetadataViewModel',{}).get('title',{}).get('content')
+                         or ' '.join(r.get('text','') for r in item.get('title',{}).get('runs',[])))
+                ident = item.get('contentId') or item.get('videoId','')
+                if not title_filter(title) or not re.fullmatch(r'[A-Za-z0-9_-]{11}',ident):
+                    continue
+                status = json.dumps(item)
+                if not re.search(r'BADGE_STYLE_TYPE_LIVE_NOW|THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE\b|"style": "LIVE"',status):
+                    continue
+                rows[ident] = event('live',title,'Official live broadcast','https://www.youtube.com/watch?v='+ident)
+    return list(rows.values())
+
+def boulder_broadcast(now):
+    return official_youtube_live(now,'worldclimbing',lambda title:bool(re.search(r'\bboulder(?:ing)?\b',title,re.I)))
+
+def women_skating_broadcast(now):
+    return official_youtube_live(now,'SkatingISU',lambda title:bool(re.search(
+        r'\bwomen(?:’s|\x27s)?\b',title,re.I)) and not re.search(r'\bjunior\b',title,re.I))
