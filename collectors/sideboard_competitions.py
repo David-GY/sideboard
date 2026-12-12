@@ -1,4 +1,4 @@
-"""Teamfight Tactics and Pokémon VGC schedules, broadcasts, and results."""
+"""Teamfight Tactics, Pokémon VGC, and Apex Legends competition feeds."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -9,11 +9,46 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sideboard_leagues import event, official_youtube_live, visible
 from sideboard_sources import MONTHS, PHT, card, grade, html, link, next_stream, records_with, stamp
 
+ALGS = 'https://algs.ea.com/en'
 TFT = 'https://competetft.com/en-PH'
 TFT_OPEN = 'https://tft.ninja/esports'
 VICTORY_ROAD = 'https://victoryroad.pro'
 WOLFE = 'https://limitlessvgc.com/players/25/results'
 AMERICAN_OFFSETS = {'PST':-8,'PDT':-7,'MST':-7,'MDT':-6,'CST':-6,'CDT':-5,'EST':-5,'EDT':-4,'AST':-4,'ADT':-3}
+
+
+def apex_live(now):
+    stream = next_stream(html(ALGS+'/season-overview'))
+    stages = [stage for stage in records_with(stream,'series')
+              if stage.get('eventName') and isinstance(stage['series'],list)]
+    if not stages:
+        raise ValueError('ALGS season schedule unavailable')
+    rows = {}
+    for stage in stages:
+        for series in stage['series']:
+            status = series['status']
+            if status not in ('pending','live') or not series.get('startsAt'):
+                continue
+            start = stamp(series['startsAt'])
+            if status=='pending' and start<=now:
+                continue
+            if status=='live' and not -timedelta(minutes=30)<=now-start<=timedelta(hours=12):
+                continue
+            slug = series['slug']
+            ident = series['id']
+            url = f"{ALGS}/{slug['yearSlug']}/{slug['eventSlug']}/match/{ident}"
+            title = f"ALGS {stage['eventName']} · {series['name']}"
+            detail = series['region']
+            if status=='live' and series.get('gamesPlayed'):
+                detail += f" · Game {series['gamesPlayed']}"
+            row = event('live' if status=='live' else 'scheduled',title,detail,url,start=start)
+            row['key'] = 'apex:'+ident
+            if series.get('isMatchPointFormat'):
+                row['metrics'] = [['Format','Match point']]
+            elif series.get('maxGames'):
+                row['metrics'] = [['Games',str(series['maxGames'])]]
+            rows[ident] = row
+    return visible(rows.values(),now)
 
 
 def tft_calendar(now):

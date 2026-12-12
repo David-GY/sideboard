@@ -17,6 +17,7 @@ from sideboard_leagues import (
     lol_live, nba_live, saint_jude_wncaa, skating_women, uaap_calendar, uaap_live, valorant_live, women_skating_broadcast,
 )
 from sideboard_competitions import (
+    apex_live,
     pokemon_broadcast, pokemon_calendar, tft_broadcast, tft_calendar, tft_open_calendar, wolfe_results, wolfe_schedule,
 )
 
@@ -54,6 +55,7 @@ FEEDS = {
     'league:tft-stream': ('Official Teamfight Tactics broadcast', ['tft'], tft_broadcast, 5, ('live',)),
     'league:vgc': ('Victory Road VGC calendar', ['vgc'], pokemon_calendar, 30, ('scheduled',)),
     'league:vgc-stream': ('Official Play! Pokémon broadcast', ['vgc'], pokemon_broadcast, 5, ('live',)),
+    'league:apex': ('Apex Legends Global Series', ['apex'], apex_live, 2, ('live','scheduled')),
 }
 for team in VAL_TEAMS:
     FEEDS['vlr:'+team] = ('VLR.gg', [team], lambda now, t=team: valorant(now,t), 5, ('upcoming','result','live'))

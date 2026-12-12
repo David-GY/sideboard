@@ -533,7 +533,8 @@ const leagues={
   val:['Valorant',sports.val[1],'https://www.vlr.gg/matches/'],
   uaap:['UAAP',sports.school[1],'https://uaap.org/schedule'],
   tft:['Teamfight Tactics','#d1a9f4','https://competetft.com/en-PH/schedule'],
-  vgc:['Pokémon VGC',sports.vgc[1],'https://championships.pokemon.com/en-us/events']
+  vgc:['Pokémon VGC',sports.vgc[1],'https://championships.pokemon.com/en-us/events'],
+  apex:['Apex Legends','#ff9685','https://algs.ea.com/en/season-overview']
 };
 const leagueDate=new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',timeZone:'UTC'});
 const leagueDay=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Manila'});
@@ -567,7 +568,7 @@ function renderLeagues(){
           if(connection!=='online'||!recent(source)) continue;
           if(!live.some(other=>eventKey(other)===key)) live.push(row);
         } else {
-          if((id==='val'||id==='tft')&&row.start&&Date.parse(row.start)<=now) continue;
+          if(['val','tft','apex'].includes(id)&&row.start&&Date.parse(row.start)<=now) continue;
           if(row.day&&(row.last||row.day)<today) continue;
           if(!seen.has(key)) schedule.push(row);
         }
