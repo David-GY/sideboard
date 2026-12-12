@@ -47,7 +47,7 @@ FEEDS = {
     'league:skate-stream': ('ISU official broadcasts', ['skate'], women_skating_broadcast, 5, ('live',)),
     'league:chess': ('Lichess Broadcast', ['chess'], chess_live, 2, ('live','scheduled')),
     'league:chess-online': ('Chess.com broadcast schedule', ['chess'], chess_online, 15, ('scheduled',)),
-    'league:lol': ('LoL Esports', ['lol'], lol_live, 2, ('live','scheduled')),
+    'league:lol-lck': ('LoL Esports', ['lol'], lol_live, 2, ('live','scheduled')),
     'league:geo': ('GeoGuessr World Championship', ['geo'], geoguessr_live, 2, ('live','scheduled')),
     'league:val': ('VLR.gg', ['val'], valorant_live, 2, ('live','scheduled')),
     'league:uaap-live': ('UAAP LiveStats basketball', ['uaap'], uaap_live, 2, ('live',)),

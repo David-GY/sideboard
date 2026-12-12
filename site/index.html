@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#141823">
+<meta name="theme-color" media="(prefers-color-scheme:light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme:dark)" content="#1e2030">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icons/apple-touch-180.png">
@@ -83,6 +84,7 @@
  .toggle{min-height:42px}
 }
 </style>
+<link rel="stylesheet" href="./controls.css">
 </head>
 <body>
 <header><div class="top"><a class="brand" id="brand-home" href="./"><span class="mark" aria-hidden="true">◩</span>Sideboard</a><nav class="site-nav" aria-label="Main navigation"><a id="nav-watchlist" href="./">Watchlist</a><a id="nav-leagues" href="./?page=leagues">Leagues</a><a id="nav-ph" href="./?page=philippines">Team Philippines</a><button class="alert-button" id="alerts-open" type="button">Alerts</button></nav></div></header>
@@ -93,7 +95,7 @@
 <div class="filters" role="group" aria-label="Filter by sport"></div>
 <div class="sectionhead"><h2 id="feed-title"></h2><small id="feed-count" role="status"></small></div>
 <div id="events" aria-labelledby="feed-title"></div>
-<p id="coverage" class="empty" hidden></p>
+<details id="coverage" hidden><summary></summary><p></p></details>
 <footer>
   <p id="sync-status" role="status"></p>
   <a id="move-follows" hidden>Open automatic updates with these follows</a>
@@ -236,11 +238,32 @@ for(const [id,[label]] of Object.entries({all:['All sports'],...sports})){
   button.className='pill';
   button.dataset.sport=id;
   button.textContent=label;
-  button.onclick=()=>{sport=id;render();};
+  button.onclick=()=>{
+    if(sport===id) return;
+    sport=id;
+    renderSelection();
+    const bounds=filters.getBoundingClientRect();
+    const chip=button.getBoundingClientRect();
+    if(chip.left<bounds.left||chip.right>bounds.right){
+      filters.scrollBy({left:chip.left-bounds.left+(chip.width-bounds.width)/2,
+        behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'});
+    }
+  };
   filters.append(button);
 }
 for(const button of document.querySelectorAll('[data-view]')){
-  button.onclick=()=>{view=button.dataset.view;render();};
+  button.onclick=()=>{
+    if(view===button.dataset.view) return;
+    view=button.dataset.view;
+    renderSelection();
+  };
+}
+function renderSelection(){
+  render();
+  if(!matchMedia('(prefers-reduced-motion:reduce)').matches){
+    query('#events').animate([{opacity:.65,transform:'translateY(4px)'},{opacity:1,transform:'none'}],
+      {duration:180,easing:'ease-out'});
+  }
 }
 const formatMonth=new Intl.DateTimeFormat('en',{month:'short',timeZone:'UTC'});
 const formatManilaTime=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Manila'});
@@ -509,7 +532,8 @@ function render(){
     .map(id=>id==='t1lol'?'T1 (League of Legends)':id==='t1val'?'T1 (Valorant)':roster[id][0]);
   const coverage=query('#coverage');
   coverage.hidden=view!=='upcoming'||missing.length===0;
-  coverage.textContent=served?'No upcoming listing found for '+missing.join(', ')+'. Check the links in Following for coverage beyond these feeds.':
+  coverage.querySelector('summary').textContent='Awaiting schedules · '+missing.length+(missing.length===1?' follow':' follows');
+  coverage.querySelector('p').textContent=served?'No upcoming listing found for '+missing.join(', ')+'. Check the links in Following for coverage beyond these feeds.':
     'No upcoming date captured for '+missing.join(', ')+'. Check the links in Following for updates.';
   query('#feed-count').textContent=visible.length+' '+(visible.length===1?'event':'events');
   const rowByKey=new Map();
@@ -525,7 +549,7 @@ function render(){
       '</h3><p class="muted">'+escapeHtml(e.detail)+'</p></div><div class="outcome"><b>'+escapeHtml(value)+
       '</b><small'+(liveRow(e)&&!e.retainedAt?' class="live-pill"':'')+'>'+escapeHtml(note)+'</small><span class="sr-only">Event stats</span></div></summary>';
     return '<div style="--sport:'+color+'">'+eventDetails(key,summary,rowByKey,{...e,category})+'</div>';
-  }).join('') || '<p class="empty">'+(followed.size?'No '+(view==='upcoming'?'upcoming events':'results')+' found for your selected follows. Try another sport or open a source from Following.':'Use the + buttons in Following to add teams or athletes back to your feed.')+'</p>';
+  }).join('') || '<p class="empty">'+(followed.size?'No '+(view==='upcoming'?'upcoming events':'results')+' found for your selected follows. Try another sport or open a source from Following.':'Use the switches in Manage following to add teams or athletes back to your feed.')+'</p>';
   replaceEvents(feed,markup,rowByKey);
   renderSync(activeInView);
 }
@@ -557,7 +581,7 @@ const leagues={
   climb:['Bouldering',sports.climb[1],'https://www.worldclimbing.com/calendar'],
   skate:['Women’s figure skating',sports.skate[1],'https://isu-skating.com/en/figure-skating/events/'],
   chess:['Chess','#e5cfab','https://lichess.org/broadcast'],
-  lol:['League of Legends',sports.lol[1],'https://lolesports.com/en-US/leagues/lck,lpl,lec,worlds'],
+  lol:['League of Legends · LCK',sports.lol[1],'https://lolesports.com/en-US/leagues/lck'],
   geo:['GeoGuessr','#b9e4bb','https://www.geoguessr.com/world-championship'],
   val:['Valorant',sports.val[1],'https://www.vlr.gg/matches/'],
   uaap:['UAAP',sports.school[1],'https://uaap.org/schedule'],
@@ -586,7 +610,7 @@ function renderLeagues(){
   const open=openedRows(grid);
   const expanded=new Set([...grid.querySelectorAll('.league-more[open]')].map(el=>el.closest('section').id));
   const groups=Object.entries(leagues).map(([id,[label,color,url]])=>{
-    const sources=feeds.filter(source=>source.ids.includes(id));
+    const sources=feeds.filter(source=>source.ids.includes(id)&&(id!=='lol'||source.key==='league:lol-lck'));
     const recent=source=>source.updated&&!source.error&&now-Date.parse(source.updated)<(config.feeds?12:5)*60000;
     const live=[]; const schedule=[];
     const seen=new Set();
@@ -618,6 +642,7 @@ function renderLeagues(){
       loading?'Checking sources…':!canVerify&&trouble?'A source could not be checked. Showing saved schedules where available.':
       checkBroadcast&&canVerify?'No live broadcast reported by the official channel.':
       checkBroadcast?'Published calendar available. Live broadcast status is unavailable.':
+      id==='lol'&&canVerify?'No LCK teams live. Includes international matches with LCK teams.':
       canVerify?(id==='uaap'?'No live game reported by the basketball scoreboard.':'Nothing live reported by the connected source.'):
       'Live status is unavailable.';
     return {id,label,color,url,live,schedule:upcoming,retained,status};

@@ -6,7 +6,7 @@ import re
 from urllib.parse import urljoin, urlsplit
 
 from sideboard_sources import (
-    CLIMB, ISU, PHT, SKATE_EVENT_PATH, SKATE_SITE, VLR, card, get, grade, html,
+    CLIMB, ISU, PHT, RIOT_LEAGUES, SKATE_EVENT_PATH, SKATE_SITE, VLR, card, get, grade, html,
     link, match_text, next_stream, records_with, riot, stamp, vlr_list_time, vlr_match,
 )
 
@@ -111,22 +111,40 @@ def valorant_live(now):
     with ThreadPoolExecutor(max_workers=9) as pool:
         return visible([row for row in pool.map(match_row,candidates[:18]) if row],now,8)
 
-MAJOR_LOL = {'lck','lck_cup','lpl','lec','lcs','lta_n','lta_s','lcp','cblol','worlds','msi','first_stand'}
+LCK_EVENTS = {'lck','lck_cup'}
+
 def lol_live(now):
-    leagues = [x['id'] for x in riot('getLeagues')['leagues'] if x['slug'] in MAJOR_LOL]
+    leagues = [x['id'] for x in riot('getLeagues')['leagues'] if x['slug'] in RIOT_LEAGUES]
     if not leagues:
         raise ValueError('LoL Esports league list unavailable')
     batch = riot('getSchedule','&leagueId='+','.join(leagues))['schedule']['events']
+    # Codes can be shared by unrelated teams. Match both fields from Riot.
+    def identity(team):
+        return team.get('code'), team.get('name','').casefold()
+
+    members = None
     rows = []
     for game in batch:
         match = game.get('match') or {}
-        if len(match.get('teams',[]))!=2:
+        teams = match.get('teams') or []
+        slug = game['league']['slug']
+        if len(teams)!=2 or slug not in RIOT_LEAGUES:
+            continue
+        state = game['state']
+        if state not in ('inProgress','unstarted'):
             continue
         start = stamp(game['startTime'])
-        state = game['state']
         if state=='inProgress' and not -timedelta(minutes=30)<=now-start<=timedelta(hours=8):
             continue
-        if state not in ('inProgress','unstarted'):
+        if slug not in LCK_EVENTS:
+            if members is None:
+                members = {identity(t) for t in riot('getTeams')['teams']
+                           if t.get('status')=='active' and (t.get('homeLeague') or {}).get('name')=='LCK'}
+                if not members:
+                    raise ValueError('LCK team directory unavailable')
+            if not any(identity(t) in members for t in teams):
+                continue
+        elif all(t.get('code') in (None,'','TBD') for t in teams):
             continue
         names = ' vs '.join(team['name'] for team in match['teams'])
         league = game['league']
