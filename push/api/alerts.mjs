@@ -3,7 +3,7 @@ import { del, get, list, put } from '@vercel/blob';
 import { getCache } from '@vercel/functions';
 import webpush from 'web-push';
 
-const follows = new Set(['gsw','tomoa','japan','ami','t1lol','lewis','sen','prx','t1val','secret','ateneo','saintjude']);
+const follows = new Set(['gsw','tomoa','japan','ami','t1lol','lewis','sen','prx','t1val','secret','ateneo','saintjude','wolfe']);
 const digest = value => createHash('sha256').update(value).digest();
 const validSecret = (input, expected) => typeof expected === 'string' && expected.length >= 16
   && typeof input === 'string' && timingSafeEqual(digest(input), digest(expected));

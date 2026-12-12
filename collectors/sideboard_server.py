@@ -16,6 +16,9 @@ from sideboard_leagues import (
     ateneo_schedule, ateneo_scores, boulder_broadcast, boulder_calendar, chess_live, chess_online, geoguessr_live,
     lol_live, nba_live, saint_jude_wncaa, skating_women, uaap_calendar, uaap_live, valorant_live, women_skating_broadcast,
 )
+from sideboard_competitions import (
+    pokemon_broadcast, pokemon_calendar, tft_broadcast, tft_calendar, tft_open_calendar, wolfe_results, wolfe_schedule,
+)
 
 BASE = Path(__file__).resolve().parent
 CACHE = BASE.parent / 'work' / 'sideboard-feeds.json'
@@ -32,6 +35,8 @@ FEEDS = {
     'ateneo-schedule': ('UAAP all-sport schedule', ['ateneo'], ateneo_schedule, 15, ('upcoming',)),
     'ateneo-scores': ('UAAP LiveStats basketball', ['ateneo'], ateneo_scores, 15, ('result',)),
     'saint-jude': ('WNCAA competition catalog', ['saintjude'], saint_jude_wncaa, 30, ('upcoming','result')),
+    'wolfe-results': ('Limitless VGC', ['wolfe'], wolfe_results, 60, ('result',)),
+    'wolfe-schedule': ('Public RK9 rosters', ['wolfe'], wolfe_schedule, 15, ('upcoming',)),
     'league:nba': ('ESPN', ['nba'], nba_live, 2, ('live','scheduled')),
     'league:climb': ('World Climbing', ['climb'], boulder_calendar, 30, ('scheduled',)),
     'league:climb-stream': ('World Climbing official broadcasts', ['climb'], boulder_broadcast, 5, ('live',)),
@@ -44,6 +49,11 @@ FEEDS = {
     'league:val': ('VLR.gg', ['val'], valorant_live, 2, ('live','scheduled')),
     'league:uaap-live': ('UAAP LiveStats basketball', ['uaap'], uaap_live, 2, ('live',)),
     'league:uaap-schedule': ('UAAP all-sport schedule', ['uaap'], uaap_calendar, 15, ('scheduled',)),
+    'league:tft': ('Compete TFT', ['tft'], tft_calendar, 15, ('scheduled',)),
+    'league:tft-open': ('TFT Ninja tournament calendar', ['tft'], tft_open_calendar, 30, ('scheduled',)),
+    'league:tft-stream': ('Official Teamfight Tactics broadcast', ['tft'], tft_broadcast, 5, ('live',)),
+    'league:vgc': ('Victory Road VGC calendar', ['vgc'], pokemon_calendar, 30, ('scheduled',)),
+    'league:vgc-stream': ('Official Play! Pokémon broadcast', ['vgc'], pokemon_broadcast, 5, ('live',)),
 }
 for team in VAL_TEAMS:
     FEEDS['vlr:'+team] = ('VLR.gg', [team], lambda now, t=team: valorant(now,t), 5, ('upcoming','result','live'))

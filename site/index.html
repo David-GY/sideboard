@@ -110,7 +110,7 @@
 const sports = {
   nba:['NBA','#f1c781'], climb:['Bouldering','#a8e1b0'], skate:['Figure skating','#9dddf7'],
   lol:['League of Legends','#d7c1fa'], f1:['Formula 1','#ffab91'], val:['Valorant','#f4a9bd'],
-  school:['School sports','#b1c7ff']
+  school:['School sports','#b1c7ff'], vgc:['Pokémon VGC','#ffcf8e']
 };
 const roster = {
   gsw:['Golden State Warriors','nba','GSW','https://www.nba.com/warriors/schedule'],
@@ -124,7 +124,8 @@ const roster = {
   t1val:['T1','val','T1','https://www.vlr.gg/team/14/t1'],
   secret:['Team Secret','val','TS','https://www.vlr.gg/team/6199/team-secret'],
   ateneo:['Ateneo Blue Eagles','school','ADMU','https://uaap.org/about/university','All UAAP sports'],
-  saintjude:['Saint Jude Catholic School','school','SJCS','https://www.sjcs.edu.ph/serviceunits/sports-development/','Manila varsity sports']
+  saintjude:['Saint Jude Catholic School','school','SJCS','https://www.sjcs.edu.ph/serviceunits/sports-development/','Manila varsity sports'],
+  wolfe:['Wolfe Glick','vgc','WG','https://limitlessvgc.com/players/25/results','Pokémon VGC · WolfeyVGC']
 };
 const homeGround='https://www.vlr.gg/event/3121/red-bull-home-ground-2026';
 const asian='https://www.worldclimbing.com/events/asian-games-aichi-nagoya-2026/news/today-at-the-asian-games-day-2';
@@ -153,15 +154,18 @@ const snapshot = [
   {ids:['secret'],view:'result',date:'2026-08-14',title:'Team Secret vs Xipto Esports',detail:'VCT Pacific Stage 2 · Play-ins',value:'W 2–0',note:'Final',url:roster.secret[3]}
 ];
 const allIds=Object.keys(roster);
-const followsKey='sideboard.follows.v2';
+const followsKey='sideboard.follows.v3';
 let followed = new Set(allIds);
 try {
   const saved=JSON.parse(localStorage.getItem(followsKey));
   if(Array.isArray(saved)) followed=new Set(saved.filter(id=>Object.hasOwn(roster,id)));
   else {
-    const previous=JSON.parse(localStorage.getItem('sideboard.follows.v1'));
-    if(Array.isArray(previous)){
-      followed=new Set([...previous.filter(id=>Object.hasOwn(roster,id)),'ateneo','saintjude']);
+    const previous=JSON.parse(localStorage.getItem('sideboard.follows.v2'));
+    const original=Array.isArray(previous)?null:JSON.parse(localStorage.getItem('sideboard.follows.v1'));
+    const migrated=Array.isArray(previous)?[...previous,'wolfe']:
+      Array.isArray(original)?[...original,'ateneo','saintjude','wolfe']:null;
+    if(migrated){
+      followed=new Set(migrated.filter(id=>Object.hasOwn(roster,id)));
       localStorage.setItem(followsKey,JSON.stringify([...followed]));
     }
   }
@@ -527,7 +531,9 @@ const leagues={
   lol:['League of Legends',sports.lol[1],'https://lolesports.com/en-US/leagues/lck,lpl,lec,worlds'],
   geo:['GeoGuessr','#b9e4bb','https://www.geoguessr.com/world-championship'],
   val:['Valorant',sports.val[1],'https://www.vlr.gg/matches/'],
-  uaap:['UAAP',sports.school[1],'https://uaap.org/schedule']
+  uaap:['UAAP',sports.school[1],'https://uaap.org/schedule'],
+  tft:['Teamfight Tactics','#d1a9f4','https://competetft.com/en-PH/schedule'],
+  vgc:['Pokémon VGC',sports.vgc[1],'https://championships.pokemon.com/en-us/events']
 };
 const leagueDate=new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',timeZone:'UTC'});
 const leagueDay=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Manila'});
@@ -561,7 +567,7 @@ function renderLeagues(){
           if(connection!=='online'||!recent(source)) continue;
           if(!live.some(other=>eventKey(other)===key)) live.push(row);
         } else {
-          if(id==='val'&&row.start&&Date.parse(row.start)<=now) continue;
+          if((id==='val'||id==='tft')&&row.start&&Date.parse(row.start)<=now) continue;
           if(row.day&&(row.last||row.day)<today) continue;
           if(!seen.has(key)) schedule.push(row);
         }
@@ -574,13 +580,14 @@ function renderLeagues(){
       .map(row=>({...row,retainedAt:row.retainedAt||now}));
     upcoming.sort((a,b)=>(a.day+(a.start||'')).localeCompare(b.day+(b.start||'')));
     const canVerify=sources.some(source=>source.views.includes('live')&&recent(source));
+    const checkBroadcast=['climb','skate','tft','vgc'].includes(id);
     const loading=sources.some(source=>source.loading)||(!feeds.length&&connection==='checking');
     const trouble=sources.some(source=>source.error)||connection==='offline';
     const status=!served?'Start Sideboard to check events.':
       live.length?'Confirmed by '+sources.filter(source=>source.events?.some(row=>row.status==='live')&&recent(source)).map(source=>source.source).join(', '):
       loading?'Checking sources…':!canVerify&&trouble?'A source could not be checked. Showing saved schedules where available.':
-      (id==='climb'||id==='skate')&&canVerify?'No live broadcast reported by the official channel.':
-      id==='climb'||id==='skate'?'Published calendar available. Live broadcast status is unavailable.':
+      checkBroadcast&&canVerify?'No live broadcast reported by the official channel.':
+      checkBroadcast?'Published calendar available. Live broadcast status is unavailable.':
       canVerify?(id==='uaap'?'No live game reported by the basketball scoreboard.':'Nothing live reported by the connected source.'):
       'Live status is unavailable.';
     return {id,label,color,url,live,schedule:upcoming,retained,status};

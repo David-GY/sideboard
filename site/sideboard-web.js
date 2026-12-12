@@ -10,8 +10,6 @@
   const stop=document.querySelector('#alerts-stop');
   const code=document.querySelector('#alerts-code');
   const deviceKey='sideboard.push-device.v1';
-  const followKey='sideboard.follows.v2';
-  const everyone=['gsw','tomoa','japan','ami','t1lol','lewis','sen','prx','t1val','secret','ateneo','saintjude'];
   const read=(key,defaultValue)=>{
     try { return JSON.parse(localStorage.getItem(key))??defaultValue; } catch { return defaultValue; }
   };
@@ -77,7 +75,7 @@
     return data;
   }
   const settings=sub=>({
-    subscription:sub.toJSON(), follows:read(followKey,everyone),
+    subscription:sub.toJSON(), follows:read(followsKey,allIds),
   });
   function sync(){
     writes=writes.catch(()=>{}).then(async()=>{
@@ -115,7 +113,7 @@
     sync();
   });
   window.addEventListener('sideboard-follows-changed',sync);
-  window.addEventListener('storage',event=>{if(event.key===followKey) sync();});
+  window.addEventListener('storage',event=>{if(event.key===followsKey) sync();});
   window.addEventListener('online',sync);
   if(support&&read(deviceKey,null)) sync();
 
