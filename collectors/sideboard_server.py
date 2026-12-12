@@ -8,6 +8,7 @@ import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from sideboard_ph import eala, reports
 from sideboard_sources import (
     PHT, VAL_TEAMS, WC_ATHLETES, warriors, valorant, f1_results, f1_schedule,
     t1_lol, climb_profile, climb_schedule, ami_skating,
@@ -27,6 +28,7 @@ PAGE = BASE / 'sideboard.html'
 MINUTE = timedelta(minutes=1)
 
 FEEDS = {
+    'eala': ('Tennis Explorer', ['eala'], eala, 10, ('upcoming','result')),
     'nba': ('ESPN', ['gsw'], warriors, 15, ('upcoming','result')),
     'lol': ('LoL Esports', ['t1lol'], t1_lol, 15, ('upcoming','result')),
     'f1calendar': ('Formula 1 calendar', ['lewis'], f1_schedule, 120, ('upcoming',)),
@@ -57,6 +59,9 @@ FEEDS = {
     'league:vgc-stream': ('Official Play! Pokémon broadcast', ['vgc'], pokemon_broadcast, 5, ('live',)),
     'league:apex': ('Apex Legends Global Series', ['apex'], apex_live, 2, ('live','scheduled')),
 }
+for topic in ('Olympiad','Olympics','World Series'):
+    FEEDS['league:ph-'+topic.lower().replace(' ','-')] = (
+        topic, ['philippines'], lambda now,t=topic: reports(now,t), 60, ('news',))
 for team in VAL_TEAMS:
     FEEDS['vlr:'+team] = ('VLR.gg', [team], lambda now, t=team: valorant(now,t), 5, ('upcoming','result','live'))
 for index,name in enumerate(WC_ATHLETES):

@@ -16,7 +16,7 @@ FOLLOW_LABELS = {
     'gsw':'Warriors','tomoa':'Tomoa Narasaki','japan':'Japan bouldering','ami':'Ami Nakai',
     't1lol':'T1 LoL','lewis':'Lewis Hamilton','sen':'Sentinels','prx':'Paper Rex',
     't1val':'T1 Valorant','secret':'Team Secret','ateneo':'Ateneo','saintjude':'Saint Jude',
-    'wolfe':'Wolfe Glick',
+    'wolfe':'Wolfe Glick','eala':'Alex Eala',
 }
 LEAD = timedelta(minutes=15)
 LIVE_TTL = timedelta(minutes=12)

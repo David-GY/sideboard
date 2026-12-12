@@ -67,9 +67,25 @@
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
 <script src="./sideboard-config.js"></script>
+<style>
+#following-menu summary{cursor:pointer;font-weight:700}
+#following-menu[open] summary{margin-bottom:10px}
+#ph-grid a{font-size:15px}
+#ph-grid .league-row{display:block}
+@media(max-width:760px){
+ .top{flex-wrap:wrap;padding-top:12px;gap:0}
+ .site-nav{width:100%;justify-content:space-between;gap:5px}
+ .site-nav a{padding-block:12px;font-size:clamp(12px,3.6vw,15px)}
+ .alert-button{position:absolute;top:9px;right:18px}
+ .layout{grid-template-columns:minmax(0,1fr);gap:14px}
+ .roster{grid-row:1;padding:12px 14px}
+ #roster{max-height:50vh;overflow:auto}
+ .toggle{min-height:42px}
+}
+</style>
 </head>
 <body>
-<header><div class="top"><a class="brand" id="brand-home" href="./"><span class="mark" aria-hidden="true">◩</span>Sideboard</a><nav class="site-nav" aria-label="Main navigation"><a id="nav-watchlist" href="./">Watchlist</a><a id="nav-leagues" href="./?page=leagues">Leagues</a><button class="alert-button" id="alerts-open" type="button">Alerts</button></nav></div></header>
+<header><div class="top"><a class="brand" id="brand-home" href="./"><span class="mark" aria-hidden="true">◩</span>Sideboard</a><nav class="site-nav" aria-label="Main navigation"><a id="nav-watchlist" href="./">Watchlist</a><a id="nav-leagues" href="./?page=leagues">Leagues</a><a id="nav-ph" href="./?page=philippines">Team Philippines</a><button class="alert-button" id="alerts-open" type="button">Alerts</button></nav></div></header>
 <main id="watchlist-page">
 <div class="intro"><div><h1>Your scoreboard</h1><p class="muted" id="subtitle"></p></div><small>Manila time</small></div>
 <div class="layout"><section aria-label="Watchlist feed">
@@ -85,9 +101,14 @@
   <p id="climb-note" hidden>Japan’s results cover selected athlete profiles. Calendar entries are provisional until participation is published.</p>
   <p id="school-note" hidden></p>
 </footer>
-</section><aside class="roster"><h2>Following</h2><div id="roster"></div></aside></div>
+</section><aside class="roster"><details id="following-menu"><summary>Manage following</summary><div id="roster"></div></details></aside></div>
 </main>
-<main id="leagues-page" hidden>
+<main id="ph-page" hidden>
+  <div class="intro"><div><h1>Team Philippines</h1><p class="muted">Philippine competition news · Dates show when reports were published</p></div></div>
+  <div id="ph-grid" class="league-grid"></div>
+  <footer>Headlines via Google News Philippines. Coverage includes individual athletes and national teams.</footer>
+</main>
+<main id="leagues-page"  hidden>
   <div class="intro league-intro"><div><h1>Leagues</h1><p class="muted" id="live-summary" role="status">Checking live scores and schedules…</p></div><small>Manila time</small></div>
   <div id="league-grid" class="league-grid"></div>
   <footer>Live means the source reports play in progress. Event windows and scheduled start times come from published calendars.</footer>
@@ -110,7 +131,7 @@
 const sports = {
   nba:['NBA','#f1c781'], climb:['Bouldering','#a8e1b0'], skate:['Figure skating','#9dddf7'],
   lol:['League of Legends','#d7c1fa'], f1:['Formula 1','#ffab91'], val:['Valorant','#f4a9bd'],
-  school:['School sports','#b1c7ff'], vgc:['Pokémon VGC','#ffcf8e']
+  tennis:['Tennis','#b5df84'], school:['School sports','#b1c7ff'], vgc:['Pokémon VGC','#ffcf8e']
 };
 const roster = {
   gsw:['Golden State Warriors','nba','GSW','https://www.nba.com/warriors/schedule'],
@@ -125,6 +146,7 @@ const roster = {
   secret:['Team Secret','val','TS','https://www.vlr.gg/team/6199/team-secret'],
   ateneo:['Ateneo Blue Eagles','school','ADMU','https://uaap.org/about/university','All UAAP sports'],
   saintjude:['Saint Jude Catholic School','school','SJCS','https://www.sjcs.edu.ph/serviceunits/sports-development/','Manila varsity sports'],
+  eala:['Alex Eala','tennis','AE','https://www.tennisexplorer.com/player/eala/','Tennis · WTA singles'],
   wolfe:['Wolfe Glick','vgc','WG','https://limitlessvgc.com/players/25/results','Pokémon VGC · WolfeyVGC']
 };
 const homeGround='https://www.vlr.gg/event/3121/red-bull-home-ground-2026';
@@ -154,18 +176,19 @@ const snapshot = [
   {ids:['secret'],view:'result',date:'2026-08-14',title:'Team Secret vs Xipto Esports',detail:'VCT Pacific Stage 2 · Play-ins',value:'W 2–0',note:'Final',url:roster.secret[3]}
 ];
 const allIds=Object.keys(roster);
-const followsKey='sideboard.follows.v3';
+const followsKey='sideboard.follows.v4';
 let followed = new Set(allIds);
 try {
   const saved=JSON.parse(localStorage.getItem(followsKey));
   if(Array.isArray(saved)) followed=new Set(saved.filter(id=>Object.hasOwn(roster,id)));
   else {
+    const recent=JSON.parse(localStorage.getItem('sideboard.follows.v3'));
     const previous=JSON.parse(localStorage.getItem('sideboard.follows.v2'));
     const original=Array.isArray(previous)?null:JSON.parse(localStorage.getItem('sideboard.follows.v1'));
-    const migrated=Array.isArray(previous)?[...previous,'wolfe']:
+    const migrated=Array.isArray(recent)?recent:Array.isArray(previous)?[...previous,'wolfe']:
       Array.isArray(original)?[...original,'ateneo','saintjude','wolfe']:null;
     if(migrated){
-      followed=new Set(migrated.filter(id=>Object.hasOwn(roster,id)));
+      followed=new Set([...migrated,"eala"].filter(id=>Object.hasOwn(roster,id)));
       localStorage.setItem(followsKey,JSON.stringify([...followed]));
     }
   }
@@ -174,7 +197,8 @@ let sport='all';
 let view='upcoming';
 const served=location.protocol==='http:'||location.protocol==='https:';
 const config=window.SIDEBOARD_CONFIG||{};
-const isLeaguePage=location.pathname.replace(/\/$/,'')==='/leagues'||new URLSearchParams(location.search).get('page')==='leagues';
+const isPH=new URLSearchParams(location.search).get('page')==='philippines';
+const isLeaguePage=isPH||location.pathname.replace(/\/$/,'')==='/leagues'||new URLSearchParams(location.search).get('page')==='leagues';
 if(served&&location.hash.startsWith('#follows=')){
   const transfer=location.hash.slice('#follows='.length);
   const ids=transfer?transfer.split(','):[];
@@ -198,9 +222,14 @@ if(!served){
   query('#nav-watchlist').href=path;
   query('#nav-leagues').href=path+'?page=leagues';
 }
-query(isLeaguePage?'#nav-leagues':'#nav-watchlist').setAttribute('aria-current','page');
+const mobile=matchMedia('(max-width:760px)');
+const setMenu=()=>{ query('#following-menu').open=!mobile.matches; };
+setMenu();
+mobile.addEventListener('change',setMenu);
+query('#ph-page').hidden=!isPH;
+query(isPH?'#nav-ph':isLeaguePage?'#nav-leagues':'#nav-watchlist').setAttribute('aria-current','page');
 query('#watchlist-page').hidden=isLeaguePage;
-query('#leagues-page').hidden=!isLeaguePage;
+query('#leagues-page').hidden=!isLeaguePage||isPH;
 const filters=query('.filters');
 for(const [id,[label]] of Object.entries({all:['All sports'],...sports})){
   const button=document.createElement('button');
@@ -611,7 +640,21 @@ function renderLeagues(){
   }).join('');
   replaceEvents(grid,markup,rowByKey);
 }
-const renderPage=isLeaguePage?renderLeagues:render;
+function renderPH(){
+  const topics={'olympiad':'Olympiads','olympics':'Olympics','world-series':'World Series'};
+  query('#ph-grid').innerHTML=Object.entries(topics).map(([key,label],index)=>{
+    const feed=feeds.find(f=>f.key==='league:ph-'+key);
+    const articles=(feed?.events||[]).map(row=>{
+      const date=new Date(row.published).toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric',timeZone:'Asia/Manila'});
+      return '<div class="league-row"><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(sourceUrl(row.url))+'">'+
+        escapeHtml(row.title)+'</a><small>'+escapeHtml(row.source)+' · '+date+'</small></div>';
+    }).join('');
+    const status=feed?.error||connection==='offline'?'Updates unavailable.':articles?'':connection==='checking'?'Checking reports…':'No recent reports found.';
+    return '<section class="league-card" style="--sport:'+['#91baff','#ff9685','#ffd679'][index]+'"><h2>'+label+
+      '</h2><small>'+status+'</small>'+articles+'</section>';
+  }).join('');
+}
+const renderPage=isPH?renderPH:isLeaguePage?renderLeagues:render;
 renderPage();
 if(served){
   setInterval(refreshOpenStats,LIVE_REFRESH_MS);
