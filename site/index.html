@@ -111,10 +111,17 @@
   <footer>Headlines via Google News Philippines. Coverage includes individual athletes and national teams.</footer>
 </main>
 <main id="leagues-page"  hidden>
-  <div class="intro league-intro"><div><h1>Leagues</h1><p class="muted" id="live-summary" role="status">Checking live scores and schedules…</p></div><small>Manila time</small></div>
+  <div class="intro league-intro"><div><h1>Leagues</h1><p class="muted" id="live-summary" role="status">Checking live scores and schedules…</p></div><div class="order-tools"><small>Manila time</small><button id="order-open">Reorder leagues</button></div></div>
   <div id="league-grid" class="league-grid"></div>
   <footer>Live means the source reports play in progress. Event windows and scheduled start times come from published calendars.</footer>
 </main>
+<dialog id="order-dialog" aria-labelledby="order-title">
+  <div><h2 id="order-title">Reorder leagues</h2>
+    <p class="muted">Drag a handle or use the arrows. Your order stays fixed on this device, even when games go live.</p></div>
+  <ol id="order-list"></ol>
+  <div class="order-actions"><button id="order-reset">Reset to live first</button><button id="order-cancel">Cancel</button><button id="order-save">Save</button></div>
+  <div class="sr-only" role="status" id="order-status"></div>
+</dialog>
 <dialog id="alerts-dialog" aria-labelledby="alert-title">
   <div class="dialog-head"><h2 id="alert-title">Alerts</h2><form method="dialog"><button class="dialog-close" aria-label="Close alerts">Close</button></form></div>
   <p class="muted">Get a reminder before a team or athlete you follow starts, and an alert when their event is confirmed live.</p>
@@ -589,6 +596,112 @@ const leagues={
   vgc:['Pokémon VGC',sports.vgc[1],'https://championships.pokemon.com/en-us/events'],
   apex:['Apex Legends','#ff9685','https://algs.ea.com/en/season-overview']
 };
+const orderKey='sideboard.leagueOrder.v1';
+const leagueIds=Object.keys(leagues);
+let leagueOrder=null;
+try {
+  const saved=JSON.parse(localStorage.getItem(orderKey));
+  if(Array.isArray(saved)&&saved.some(id=>leagueIds.includes(id))){
+    leagueOrder=[...new Set([...saved.filter(id=>leagueIds.includes(id)),...leagueIds])];
+  }
+} catch {}
+const orderDialog=query('#order-dialog');
+const orderList=query('#order-list');
+let draftOrder=null;
+function updateMoves(){
+  [...orderList.children].forEach((row,i)=>{
+    row.children[2].disabled=i===0;
+    row.children[3].disabled=i===leagueIds.length-1;
+  });
+}
+function moveLeague(row,to,focus){
+  const from=[...orderList.children].indexOf(row);
+  if(to===from||to<0||to>=leagueIds.length) return;
+  const target=orderList.children[to];
+  if(to>from) target.after(row); else target.before(row);
+  draftOrder=[...orderList.children].map(el=>el.dataset.id);
+  updateMoves();
+  if(focus){
+    (focus.disabled?row.querySelector('button:enabled'):focus).focus({preventScroll:true});
+    row.scrollIntoView({block:'nearest'});
+  }
+  query('#order-status').textContent=leagues[row.dataset.id][0]+' moved to position '+(to+1);
+}
+function showOrder(ids){
+  orderList.replaceChildren();
+  ids.forEach(id=>{
+    const row=document.createElement('li');
+    row.dataset.id=id;
+    const name=leagues[id][0];
+    row.innerHTML='<span class="grip" aria-hidden="true">⠿</span><span></span>';
+    row.children[1].textContent=name;
+    for(const step of [-1,1]){
+      const button=document.createElement('button');
+      button.textContent=step<0?'↑':'↓';
+      button.setAttribute('aria-label','Move '+name+(step<0?' up':' down'));
+      button.onclick=()=>moveLeague(row,[...orderList.children].indexOf(row)+step,button);
+      row.append(button);
+    }
+    orderList.append(row);
+  });
+  updateMoves();
+  orderList.scrollTop=0;
+}
+let drag=null;
+orderList.onpointerdown=e=>{
+  if(!e.target.matches('.grip')||e.button!==0||drag) return;
+  orderList.setPointerCapture(e.pointerId);
+  const row=e.target.parentElement;
+  row.classList.add('moving');
+  drag={row,id:e.pointerId,y:e.clientY};
+  function track(){
+    if(!drag||drag.id!==e.pointerId) return;
+    const {top,bottom}=orderList.getBoundingClientRect();
+    orderList.scrollTop+=drag.y<top+25?-6:drag.y>bottom-25?6:0;
+    const rows=[...orderList.children];
+    // Cross a neighbour's midpoint before swapping rows of unequal height.
+    const index=rows.filter(el=>{
+      if(el===row) return false;
+      const bounds=el.getBoundingClientRect();
+      return drag.y>bounds.top+bounds.height/2;
+    }).length;
+    moveLeague(row,index);
+    drag.frame=requestAnimationFrame(track);
+  }
+  track();
+};
+orderList.onpointermove=e=>{if(drag?.id===e.pointerId) drag.y=e.clientY;};
+orderList.onlostpointercapture=()=>{
+  if(!drag) return;
+  cancelAnimationFrame(drag.frame);
+  drag.row.classList.remove('moving');
+  drag=null;
+};
+query('#order-open').onclick=()=>{
+  draftOrder=leagueOrder;
+  const current=[...query('#league-grid').children].map(el=>el.id.slice(7));
+  showOrder(draftOrder||current);
+  orderDialog.showModal();
+};
+query('#order-reset').onclick=()=>{
+  draftOrder=null;
+  const live=id=>Boolean(query('#league-'+id+' .league-head .live-pill'));
+  showOrder([...leagueIds].sort((a,b)=>Number(live(b))-Number(live(a))));
+  query('#order-status').textContent='Live leagues first. Save to apply.';
+};
+query('#order-cancel').onclick=()=>orderDialog.close();
+query('#order-save').onclick=()=>{
+  try {
+    if(draftOrder) localStorage.setItem(orderKey,JSON.stringify(draftOrder));
+    else localStorage.removeItem(orderKey);
+  } catch {
+    query('#order-dialog p').textContent='Could not save. Allow site storage and try again.';
+    return;
+  }
+  leagueOrder=draftOrder;
+  orderDialog.close();
+  renderLeagues();
+};
 const leagueDate=new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',timeZone:'UTC'});
 const leagueDay=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Manila'});
 function leagueRow(row,today,category,rowByKey){
@@ -646,7 +759,7 @@ function renderLeagues(){
       canVerify?(id==='uaap'?'No live game reported by the basketball scoreboard.':'Nothing live reported by the connected source.'):
       'Live status is unavailable.';
     return {id,label,color,url,live,schedule:upcoming,retained,status};
-  }).sort((a,b)=>Number(b.live.length>0)-Number(a.live.length>0));
+  }).sort((a,b)=>leagueOrder?leagueOrder.indexOf(a.id)-leagueOrder.indexOf(b.id):Number(b.live.length>0)-Number(a.live.length>0));
   const total=groups.reduce((sum,group)=>sum+group.live.length,0);
   const loading=served&&(connection==='checking'||feeds.some(source=>source.loading));
   query('#live-summary').textContent=total?(total===1?'1 event live':total+' events live')+(loading?' · Checking more sources':''):
