@@ -40,7 +40,10 @@ async function read(path) {
 }
 
 async function send(device, event) {
-  const payload = JSON.stringify({title:event.title,body:event.body,tag:event.id,page:event.page});
+  const ids = (event.ids||[]).filter(id=>device.follows?.includes(id));
+  const names = ids.map(id=>event.labels?.[event.ids.indexOf(id)]).filter(Boolean);
+  const title = names.length ? names.join(' / ')+(event.kind==='live'?' is live':' starts soon') : event.title;
+  const payload = JSON.stringify({title,ids,kind:event.kind,body:event.body,tag:event.id,page:event.page});
   try {
     await webpush.sendNotification(device.subscription,payload,{
       TTL:Math.min(900,Math.max(60,event.ttl||600)),urgency:'high',topic:event.id,timeout:7000,
@@ -123,7 +126,7 @@ export default async function handler(req,res) {
       const device = await read(path);
       if (!device) return res.status(404).json({error:'Enable notifications first'});
       webpush.setVapidDetails(process.env.VAPID_CONTACT,process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY);
-      const result = await send(device,{title:'Sideboard test',body:'Notifications are working on this device.',
+      const result = await send(device,{title:'Sideboard test',kind:'test',body:'Notifications are working on this device.',
         id:'sideboard-test',page:'watchlist'});
       if(result.state==='sent') return res.json({result:'sent'});
       if(result.state==='expired') return res.status(410).json({error:'The push provider expired this subscription. Turn alerts off, then enable them again.'});

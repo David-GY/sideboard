@@ -1,4 +1,4 @@
-const CACHE = 'sideboard-shell-v7';
+const CACHE = 'sideboard-shell-v8';
 const scope = new URL(self.registration.scope);
 const shell = ['index.html','controls.css','sideboard-config.js','sideboard-web.js','manifest.webmanifest','icons/icon-192.png'];
 const isPage = url => url.origin===scope.origin&&url.pathname.startsWith(scope.pathname);
@@ -32,21 +32,32 @@ self.addEventListener('fetch',event=>{
     event.respondWith(fetch(request).catch(async()=> (await caches.match(request))||Response.error()));
   }
 });
-self.addEventListener('push',event=>{
-  let message={};
-  try { message=event.data?.json()||{}; } catch {}
-  const page=message.page==='leagues'?'leagues':'watchlist';
-  event.waitUntil(self.registration.showNotification(message.title||'Sideboard',{
-    body:message.body||'Open Sideboard to see what’s on.',
-    tag:message.tag||'sideboard',
+async function showWatchlistPush(message){
+  if(message?.page!=='watchlist') return;
+  const test=message.kind==='test'&&message.tag==='sideboard-test';
+  if(!test){
+    if(!['live','start'].includes(message.kind)||!Array.isArray(message.ids)||!message.ids.length) return;
+    const cache=await caches.open('sideboard-alert-settings');
+    const saved=await cache.match(new URL('alert-follows',scope));
+    if(saved){
+      const ids=await saved.json();
+      if(!message.ids.some(id=>ids.includes(id))) return;
+    }
+  }
+  await self.registration.showNotification(message.title,{
+    body:message.body,
+    tag:message.tag,
     icon:new URL('icons/icon-192.png',scope).href,
     badge:new URL('icons/badge-96.png',scope).href,
-    data:{page},
-  }));
+    data:{page:'watchlist'},
+  });
+}
+self.addEventListener('push',event=>{
+  try { event.waitUntil(showWatchlistPush(event.data.json())); } catch {}
 });
 self.addEventListener('notificationclick',event=>{
   event.notification.close();
-  const url=new URL(event.notification.data?.page==='leagues'?'?page=leagues':'./',scope);
+  const url=new URL('./',scope);
   event.waitUntil((async()=>{
     const existing=(await self.clients.matchAll({type:'window',includeUncontrolled:true}))
       .find(client=>client.url===url.href);

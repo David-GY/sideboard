@@ -44,7 +44,6 @@
     ?navigator.serviceWorker.register('./sw.js',{scope:'./'}).then(()=>navigator.serviceWorker.ready).catch(()=>null)
     :Promise.resolve(null);
   let busy=false;
-  let lastSignature='';
   let writes=Promise.resolve();
   const updateButtons=()=>{
     const device=read(deviceKey,null);
@@ -66,6 +65,7 @@
     url.searchParams.set('action',action);
     const response=await fetch(url,{
       method,
+      keepalive:method==='PUT',
       headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},
       body:body?JSON.stringify(body):undefined,
       signal:AbortSignal.timeout(12000),
@@ -74,10 +74,24 @@
     if(!response.ok) throw Error(data.error||'The alert service couldn’t complete the request.');
     return data;
   }
-  const settings=sub=>({
-    subscription:sub.toJSON(), follows:read(followsKey,allIds),
-  });
+  function selected(){
+    const ids=read(followsKey,[...followed]);
+    return Array.isArray(ids)?ids.filter(id=>allIds.includes(id)):[];
+  }
+  const settings=sub=>({subscription:sub.toJSON(),follows:selected()});
+  // Keep the worker's opt-outs current even while the device is offline.
+  let localWrites=Promise.resolve();
+  function rememberSelection(){
+    localWrites=localWrites.then(async()=>{
+      const cache=await caches.open('sideboard-alert-settings');
+      const url=new URL('./alert-follows',location.href);
+      await cache.put(url,new Response(JSON.stringify(selected())));
+    }).catch(()=>{});
+    return localWrites;
+  }
+  let retry;
   function sync(){
+    rememberSelection();
     writes=writes.catch(()=>{}).then(async()=>{
       const saved=read(deviceKey,null);
       if(!saved||!support||busy) return;
@@ -91,13 +105,16 @@
       }
       const packet=settings(sub);
       const signature=JSON.stringify(packet);
-      if(signature===lastSignature||signature===saved.signature) return;
+      if(signature===saved.signature) return;
       try {
         await api('device','PUT',saved.token,packet);
-        lastSignature=signature;
         save(deviceKey,{...saved,signature});
         if(dialog.open) notify('Alert preferences saved on this device.');
-      } catch { notify('Couldn’t sync alert preferences. Reopen Alerts to retry.'); }
+      } catch {
+        notify('Alert preferences are waiting to sync. Retrying in a minute.');
+        clearTimeout(retry);
+        retry=setTimeout(sync,60000);
+      }
     });
     return writes;
   }
@@ -115,6 +132,7 @@
   window.addEventListener('sideboard-follows-changed',sync);
   window.addEventListener('storage',event=>{if(event.key===followsKey) sync();});
   window.addEventListener('online',sync);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden) sync();});
   if(support&&read(deviceKey,null)) sync();
 
   enable.addEventListener('click',async()=>{
@@ -141,14 +159,14 @@
         subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:decode(publicKey)});
       }
       const token=encode(crypto.getRandomValues(new Uint8Array(32)));
+      await rememberSelection();
       const packet=settings(subscription);
       await api('device','POST',token,{code:installCode,...packet});
       save(deviceKey,{token,signature:JSON.stringify(packet)});
       code.value='';
-      lastSignature=JSON.stringify(packet);
       notify('Alerts are enabled. Send a test to check delivery.');
     } catch (error) { notify(error.message); }
-    finally {busy=false;updateButtons();}
+    finally {busy=false;updateButtons();sync();}
   });
   test.addEventListener('click',async()=>{
     const device=read(deviceKey,null);
@@ -174,7 +192,6 @@
       }
       try { await api('device','DELETE',device.token); } catch {}
       localStorage.removeItem(deviceKey);
-      lastSignature='';
       notify('Alerts are off on this device.');
     } catch (error) {notify(error.message);}
     finally {stop.disabled=false;busy=false;updateButtons();}

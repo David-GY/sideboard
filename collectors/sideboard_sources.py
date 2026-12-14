@@ -407,7 +407,7 @@ def f1_schedule(now):
             sessions = {}
             for session in records_with(stream,'shortName'):
                 name = session.get('shortName')
-                if name not in {'Race','Sprint','Qualifying'} or not session.get('gmtOffset'):
+                if name not in {'Race','Sprint','Qualifying','Sprint Qualifying'} or not session.get('gmtOffset'):
                     continue
                 start = stamp(session['startTime']+session['gmtOffset'])
                 if start>=now:

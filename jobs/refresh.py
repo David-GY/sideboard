@@ -21,6 +21,10 @@ FOLLOW_LABELS = {
 LEAD = timedelta(minutes=15)
 LIVE_TTL = timedelta(minutes=12)
 WATCHLIST_LIVE = 'watchlist:live'
+LIVE_PARTICIPANTS = {
+    'league:nba':{'gsw'}, 'league:lol-lck':{'t1lol'}, 'league:uaap-live':{'ateneo'},
+    'league:val':{'sen','prx','t1val','secret'}, 'league:vgc-stream':{'wolfe'},
+}
 STREAM_CALENDARS = {'league:climb-stream':'league:climb','league:skate-stream':'league:skate'}
 
 def read(path, default):
@@ -65,10 +69,10 @@ def live_follows(feeds, now):
     rows = []
     for key, feed in feeds.items():
         updated = feed.get('updated')
-        if not key.startswith('league:') or feed.get('error') or not updated or now-timestamp(updated)>LIVE_TTL:
+        if key not in LIVE_PARTICIPANTS or feed.get('error') or not updated or now-timestamp(updated)>LIVE_TTL:
             continue
         for row in feed.get('events', []):
-            ids = [ident for ident in row.get('ids', []) if ident in FOLLOW_LABELS]
+            ids = [ident for ident in row.get('ids', []) if ident in LIVE_PARTICIPANTS[key]]
             if row.get('status')!='live' or not ids:
                 continue
             rows.append({**row, 'ids':ids, 'view':'live', 'date':row['day'] or now.date().isoformat(),
@@ -84,9 +88,16 @@ def candidates(feeds, now, delivered):
     for key,feed in feeds.items():
         if key.startswith('league:') or feed.get('error') or not feed.get('updated'):
             continue
+        if key!=WATCHLIST_LIVE and key not in FEEDS:
+            continue
+        allowed = FOLLOW_LABELS if key==WATCHLIST_LIVE else FEEDS[key][1]
+        # A shared Valorant match can be reported by both teams and the live feed.
+        # Keep all participants on its single delivery ID, then filter per device.
+        if key.startswith('vlr:'):
+            allowed = LIVE_PARTICIPANTS['league:val']
         age = now-timestamp(feed['updated'])
         for row in feed.get('events',[]):
-            ids = [ident for ident in row.get('ids', []) if ident in FOLLOW_LABELS]
+            ids = [ident for ident in row.get('ids', []) if ident in FOLLOW_LABELS and ident in allowed]
             if not ids:
                 continue
             name = ' / '.join(FOLLOW_LABELS[ident] for ident in ids)
@@ -112,6 +123,7 @@ def candidates(feeds, now, delivered):
                          'title':f'{name} starts soon'[:100],'body':f"{row['title']} · {start.strftime('%I:%M %p').lstrip('0')} PHT"[:210],
                          'ttl':int((start-now).total_seconds())}
             if event_id not in delivered:
+                alert['labels'] = [FOLLOW_LABELS[ident] for ident in ids]
                 out[event_id] = alert
     return list(out.values())
 

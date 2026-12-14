@@ -9,6 +9,8 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from sideboard_ph import eala, reports
+from sideboard_f1 import f1_sessions, sprint_qualifying
+from sideboard_japan import japan_bouldering, japan_skating
 from sideboard_sources import (
     PHT, VAL_TEAMS, WC_ATHLETES, warriors, valorant, f1_results, f1_schedule,
     t1_lol, climb_profile, climb_schedule, ami_skating,
@@ -33,6 +35,11 @@ FEEDS = {
     'lol': ('LoL Esports', ['t1lol'], t1_lol, 15, ('upcoming','result')),
     'f1calendar': ('Formula 1 calendar', ['lewis'], f1_schedule, 120, ('upcoming',)),
     'f1results': ('Jolpica F1 results', ['lewis'], f1_results, 30, ('result',)),
+    'f1-sessions': ('Jolpica qualifying and sprints', ['lewis'], f1_sessions, 30, ('result',)),
+    'f1-sq': ('OpenF1 sprint qualifying', ['lewis'], sprint_qualifying, 30, ('result',)),
+    'bjc': ('Boulder Japan Cup · JMSCA', ['tomoa','japan'], japan_bouldering, 30, ('upcoming','result')),
+    'jsf': ('Japan Skating Federation', ['ami'], japan_skating, 60, ('upcoming','result')),
+    'jsf-archive': ('Previous Japan Championships', ['ami'], lambda now:japan_skating(now,True), 1440, ('result',)),
     'climbcalendar': ('World Climbing calendar', ['tomoa','japan'], climb_schedule, 120, ('upcoming',)),
     'skate': ('ISU', ['ami'], ami_skating, 60, ('upcoming','result')),
     'ateneo-schedule': ('UAAP all-sport schedule', ['ateneo'], ateneo_schedule, 15, ('upcoming',)),
