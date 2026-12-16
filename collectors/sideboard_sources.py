@@ -90,6 +90,23 @@ def link(node):
 def match_text(node, cls):
     return next((n.text() for n in node.find(cls=cls)), '')
 
+def ua_clock(doc,names):
+    board = next((n for n in doc.find() if n.attrs.get('id')=='scoreboard'),None)
+    if not board or [n.text() for n in board.find(cls='team_code')]!=names:
+        return None
+    scores = [n.text() for n in board.find(cls='team_score')]
+    period = match_text(board,'period').upper()
+    clock = match_text(board,'clock')
+    if len(scores)!=2 or not all(s.isdigit() for s in scores):
+        return None
+    ended = re.search(r'\b(?:PERIOD [4-9]|OT\d*|OVERTIME)\b',period) and re.fullmatch(r'0+:00(?:\.0+)?',clock)
+    if 'FINAL' in period or (ended and scores[0]!=scores[1]):
+        return 'final',scores,'Final'
+    if not period or not clock:
+        return None
+    return 'live',scores,period+' '+clock
+
+
 def stamp(value):
     dt = datetime.fromisoformat(value.replace('Z','+00:00'))
     if dt.tzinfo is None:

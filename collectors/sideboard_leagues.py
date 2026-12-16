@@ -7,11 +7,10 @@ from urllib.parse import urljoin, urlsplit
 
 from sideboard_sources import (
     CLIMB, ISU, PHT, RIOT_LEAGUES, SKATE_EVENT_PATH, SKATE_SITE, VLR, card, get, grade, html,
-    link, match_text, next_stream, records_with, riot, stamp, vlr_list_time, vlr_match,
+    link, match_text, next_stream, records_with, riot, stamp, ua_clock, vlr_list_time, vlr_match,
 )
 
 NBA_SCORE = 'https://www.espn.com/nba/scoreboard'
-CHESS = 'https://lichess.org/broadcast'
 ONLINE_CHESS = 'https://www.chess.com/article/view/broadcasts'
 GEO = 'https://www.geoguessr.com/world-championship'
 UA_SCHEDULE = 'https://uaap.org/schedule'
@@ -160,37 +159,32 @@ def lol_live(now):
         rows.append(row)
     return visible(rows,now,10)
 
+FEATURED_CHESS = re.compile(
+    r'\b(?:W?SCC|Speed Chess Championships?|Titled Tuesday|Champions Chess Tour|Chess\.com Open|'
+    r'Global Championship|Freestyle Friday.*Finals?|World (?:Rapid|Blitz|Chess|Cup)|Candidates|'
+    r'Grand Chess Tour|Tata Steel Chess|Norway Chess|Chess Olympiad|FIDE Grand Swiss)\b',re.I)
+
+
 def chess_live(now):
-    data = json.loads(get('https://lichess.org/api/broadcast/top'))
-    if not isinstance(data.get('active'),list):
-        raise ValueError('Lichess Broadcast data unavailable')
-    rows = []
-    for stream in data['active']+data.get('upcoming',[]):
-        tour, rnd = stream['tour'], stream.get('round') or {}
-        if tour.get('tier',0)<4 or rnd.get('finished'):
-            continue
-        moment = rnd.get('startsAt')
-        start = datetime.fromtimestamp(moment/1000,PHT) if moment else None
-        live = rnd.get('ongoing') and (not start or now-start<=timedelta(hours=12))
-        if not live and (not start or start<now):
-            continue
-        rows.append(event('live' if live else 'scheduled',tour['name'],rnd.get('name','Featured broadcast'),
-                          rnd.get('url') or tour['url'],start=start))
-    return visible(rows,now,8)
+    return official_youtube_live(now,'chess',lambda title:
+        FEATURED_CHESS.search(title) and not re.search(r'\b(?:rerun|rebroadcast|replay|vertical)\b',title,re.I))
+
 
 def chess_online(now):
     raw = get(ONLINE_CHESS)
-    titles = r'Titled Tuesday|Speed Chess Championship|Champions Chess Tour|Chess\.com Open|Global Championship'
-    rows = []
-    for match in re.finditer(r'\["([^"\n]{1,150})","(20\d\d-[^"]+Z)",(\d+)\s*,',raw):
-        name, when = match.groups()[:2]
-        if not re.search(titles,name,re.I):
-            continue
+    rows = {}
+    slots = re.findall(r'\["([^"\n]{1,180})","(20\d\d-[^"]+Z)",\d+\s*,',raw)
+    if not slots:
+        raise ValueError('Chess.com broadcast schedule unavailable')
+    for name,when in slots:
         start = stamp(when)
-        rows.append(event('scheduled',name,'Chess.com broadcast schedule',ONLINE_CHESS,start=start))
-    if not rows:
-        raise ValueError('Featured online chess broadcast schedule unavailable')
-    return visible(rows,now,5)
+        if start<=now or not FEATURED_CHESS.search(name):
+            continue
+        name = re.sub(r'^SCC\b','Speed Chess Championship',name,flags=re.I)
+        name = re.sub(r'^WSCC\b','Women’s Speed Chess Championship',name,flags=re.I)
+        name = name.replace(' - Ro16 - ',' · Round of 16 · ').replace(' - QF - ',' · Quarterfinal · ')
+        rows[name,when] = event('scheduled',name,'Chess.com broadcast schedule',ONLINE_CHESS,start=start)
+    return visible(rows.values(),now,16)
 
 def geoguessr_live(now):
     # The public page embeds match records for the official World League.
@@ -348,7 +342,15 @@ def ua_scoreboards():
             url = urljoin(UA_STATS,link(a))
             state = match_text(a,'schedule-details').lower()
             if state in ('live','final') and all(re.fullmatch(r'\d+',s) for s in scores):
-                games.append((names,scores,sport,state,url,match_text(a,'live-details')))
+                clock = match_text(a,'live-details')
+                if state=='live':
+                    if not url.startswith(UA_STATS+'/tournaments/'):
+                        continue
+                    detail = ua_clock(html(url),names)
+                    if not detail:
+                        continue
+                    state,scores,clock = detail
+                games.append((names,scores,sport,state,url,clock))
         return games
     with ThreadPoolExecutor(max_workers=4) as pool:
         return [item for board in pool.map(rounds,active) for item in board]

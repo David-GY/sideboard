@@ -346,9 +346,9 @@ function displayStats(panel,row,data={},message=''){
   ];
   const url=sourceUrl(row.url);
   const source=url?'<a class="stats-source" href="'+escapeHtml(url)+'" target="_blank" rel="noopener noreferrer">'+
-    escapeHtml(data.source?'Open '+data.source+' event source':'Open event source')+' ↗</a>':'';
+    escapeHtml(row.category==='chess'&&live?'Watch Chess.com live':data.source?'Open '+data.source+' event source':'Open event source')+' ↗</a>':'';
   const phase=isFinal?'Final score':live?'Live score':'Score';
-  const scoreboard=(score||data.gameScore||live)?'<div class="stats-scoreboard" aria-live="polite"><small'+
+  const scoreboard=(score||data.gameScore||(live&&row.category!=='chess'))?'<div class="stats-scoreboard" aria-live="polite"><small'+
     (live?' class="live-pill"':'')+'>'+phase+(data.clock?' · '+escapeHtml(data.clock):'')+'</small><b>'+
     escapeHtml(score||(!data.gameScore?'Awaiting score':''))+'</b>'+
     (data.gameScore?'<small>'+escapeHtml(data.gameScore)+'</small>':'')+'</div>':'';
@@ -382,7 +382,7 @@ async function readStats(row,panel){
   }
   if(!request||!served||!config.push){
     const place=row.category==='climb'&&row.note==='Published athlete placement';
-    displayStats(panel,row,{},row.metrics||row.sections||place?'':liveRow(row)?'Player stats are unavailable from this source.':
+    displayStats(panel,row,{},row.metrics||row.sections||place||row.category==='chess'?'':liveRow(row)?'Player stats are unavailable from this source.':
       row.note&&row.value?row.note:'No additional event stats available.');
     return;
   }
@@ -587,7 +587,7 @@ const leagues={
   nba:['NBA',sports.nba[1],'https://www.espn.com/nba/scoreboard'],
   climb:['Bouldering',sports.climb[1],'https://www.worldclimbing.com/calendar'],
   skate:['Women’s figure skating',sports.skate[1],'https://isu-skating.com/en/figure-skating/events/'],
-  chess:['Chess','#e5cfab','https://lichess.org/broadcast'],
+  chess:['Chess','#e5cfab','https://www.chess.com/article/view/broadcasts'],
   lol:['League of Legends · LCK',sports.lol[1],'https://lolesports.com/en-US/leagues/lck'],
   geo:['GeoGuessr','#b9e4bb','https://www.geoguessr.com/world-championship'],
   val:['Valorant',sports.val[1],'https://www.vlr.gg/matches/'],
@@ -728,13 +728,15 @@ function renderLeagues(){
     const live=[]; const schedule=[];
     const seen=new Set();
     for(const source of sources){
+      if(id==='chess'&&!source.source.startsWith('Chess.com')) continue;
+      if(source.key==='league:uaap-live'&&config.feeds&&!source.progress) continue;
       for(const row of source.events||[]){
         const key=eventKey(row);
         if(row.status==='live'){
           if(connection!=='online'||!recent(source)) continue;
           if(!live.some(other=>eventKey(other)===key)) live.push(row);
         } else {
-          if(['val','tft','apex'].includes(id)&&row.start&&Date.parse(row.start)<=now) continue;
+          if(['val','tft','apex','chess'].includes(id)&&row.start&&Date.parse(row.start)<=now) continue;
           if(row.day&&(row.last||row.day)<today) continue;
           if(!seen.has(key)) schedule.push(row);
         }
@@ -747,7 +749,7 @@ function renderLeagues(){
       .map(row=>({...row,retainedAt:row.retainedAt||now}));
     upcoming.sort((a,b)=>(a.day+(a.start||'')).localeCompare(b.day+(b.start||'')));
     const canVerify=sources.some(source=>source.views.includes('live')&&recent(source));
-    const checkBroadcast=['climb','skate','tft','vgc'].includes(id);
+    const checkBroadcast=['climb','skate','tft','vgc','chess'].includes(id);
     const loading=sources.some(source=>source.loading)||(!feeds.length&&connection==='checking');
     const trouble=sources.some(source=>source.error)||connection==='offline';
     const status=!served?'Start Sideboard to check events.':

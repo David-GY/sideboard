@@ -5,7 +5,7 @@ import json
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from collectors.sideboard_sources import PHT, get, html, match_text, riot, vlr_match
+from collectors.sideboard_sources import PHT, get, html, match_text, riot, ua_clock, vlr_match
 
 
 def section(title, columns, rows):
@@ -135,6 +135,12 @@ def uaap(event_id):
                         for team in tile.find(cls='scheduled-team')]
         total = team_score(participants)
         clock = match_text(tile,'live-details')
+        if status=='live':
+            labels = [name for name,_ in participants]
+            detail = ua_clock(doc,labels)
+            if detail:
+                status,scores,clock = detail
+                total = team_score(list(zip(labels,scores)))
     teams = []
     for index, table in enumerate(doc.find('table', 'box-score')):
         rows = iter(table.find('tr'))

@@ -54,6 +54,18 @@ def refresh(previous, now, force=False):
                     row.get('day') and row['day']<=day<=(row.get('last') or row['day']) for row in calendar['events'])
                 events = [] if off_day else adapter(now)
                 state = {'events':events,'checked':now.isoformat(),'updated':now.isoformat()}
+                if key=='league:uaap-live':
+                    # Re-fetching an unchanged tile is not evidence of ongoing play.
+                    progress = {}
+                    state['events'] = []
+                    for row in events:
+                        marker = (row['detail'],row['score'])
+                        prior = old.get('progress',{}).get(row['url'],{})
+                        since = prior['since'] if tuple(prior.get('marker',()))==marker else now.isoformat()
+                        progress[row['url']] = {'marker':marker,'since':since}
+                        if now-timestamp(since)<timedelta(minutes=30):
+                            state['events'].append(row)
+                    state['progress'] = progress
                 print(f'{key}: {len(state["events"])} rows',flush=True)
             except Exception as exc:
                 print(f'{key}: {type(exc).__name__}',flush=True)
