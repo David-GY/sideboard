@@ -820,6 +820,18 @@ if(served){
         if(backup&&(!data||Date.parse(backup.generatedAt)>Date.parse(data.generatedAt))) data=backup;
       }
       if(!data) throw new Error('Feed response unavailable');
+      if(isLeaguePage&&!isPH&&config.feeds){
+        const calendar=list=>list.find(f=>f.key==='league:chess-calendar');
+        const current=calendar(data.feeds);
+        let saved=calendar(feeds);
+        if(!current?.updated&&!saved?.updated&&endpoint.includes('/refs/heads/')){
+          const alternate=await readFeed(endpoint.replace('/refs/heads/','/'));
+          saved=calendar(alternate?.feeds||[]);
+        }
+        if(saved?.updated&&(!current?.updated||Date.parse(saved.updated)>Date.parse(current.updated))){
+          data.feeds=data.feeds.filter(f=>f.key!==saved.key).concat(saved);
+        }
+      }
       feeds=data.feeds;
       connection=config.feeds&&Date.now()-Date.parse(data.generatedAt)>30*60000?'offline':'online';
       if(config.feeds){try { localStorage.setItem(feedKey,JSON.stringify(feeds)); } catch {}}

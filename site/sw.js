@@ -1,4 +1,4 @@
-const CACHE = 'sideboard-shell-v9';
+const CACHE = 'sideboard-shell-v10';
 const scope = new URL(self.registration.scope);
 const shell = ['index.html','controls.css','sideboard-config.js','sideboard-web.js','manifest.webmanifest','icons/icon-192.png'];
 const isPage = url => url.origin===scope.origin&&url.pathname.startsWith(scope.pathname);
