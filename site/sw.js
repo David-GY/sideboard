@@ -1,6 +1,6 @@
-const CACHE = 'sideboard-shell-v14';
+const CACHE = 'sideboard-shell-v15';
 const scope = new URL(self.registration.scope);
-const shell = ['index.html','controls.css','sideboard-config.js','sideboard-web.js','scc.js','manifest.webmanifest','icons/icon-192.png?v=4','icons/sideboard.svg?v=4'];
+const shell = ['index.html','controls.css','sideboard-config.js','sideboard-web.js','scc.js','roster.js','widget-sync.js','manifest.webmanifest','icons/icon-192.png?v=4','icons/sideboard.svg?v=4'];
 const isPage = url => url.origin===scope.origin&&url.pathname.startsWith(scope.pathname);
 
 self.addEventListener('install', event=>{

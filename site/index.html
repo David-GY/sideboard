@@ -68,8 +68,15 @@
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
 <script src="./sideboard-config.js"></script>
+<script src="./roster.js"></script>
 <script src="./scc.js"></script>
 <style>
+#upcoming-list,#today-list{overflow-y:auto;max-height:46dvh;scrollbar-gutter:stable;overscroll-behavior-y:contain}
+#today-list{max-height:25dvh}
+#upcoming-heading{margin:18px 0 10px}
+#widget-pair{margin:10px 0;font-size:14px}
+#widget-pair button{margin:3px 4px 3px 0}
+#pair-key{width:100%}
 #following-menu summary{cursor:pointer;font-weight:700}
 #following-menu[open] summary{margin-bottom:10px}
 #ph-grid a{font-size:15px}
@@ -92,7 +99,7 @@
 <main id="watchlist-page">
 <div class="intro"><div><h1>Your scoreboard</h1><p class="muted" id="subtitle"></p></div><small>Manila time</small></div>
 <div class="layout"><section aria-label="Watchlist feed">
-<div class="tabs" role="group" aria-label="Feed view"><button data-view="upcoming" aria-pressed="true">Upcoming</button><button data-view="result" aria-pressed="false">Results</button></div>
+<div class="tabs" role="group" aria-label="Feed view"><button data-view="upcoming" aria-pressed="true">Schedule</button><button data-view="result" aria-pressed="false">Results</button></div>
 <div class="filters" role="group" aria-label="Filter by sport"></div>
 <div class="sectionhead"><h2 id="feed-title"></h2><small id="feed-count" role="status"></small></div>
 <div id="events" aria-labelledby="feed-title"></div>
@@ -104,7 +111,7 @@
   <p id="climb-note" hidden>Japan’s results cover selected athlete profiles. Calendar entries are provisional until participation is published.</p>
   <p id="school-note" hidden></p>
 </footer>
-</section><aside class="roster"><details id="following-menu"><summary>Manage following</summary><div id="roster"></div></details></aside></div>
+</section><aside class="roster"><details id="following-menu"><summary>Manage following</summary><div id="widget-pair" hidden><button id="pair-start">Pair Android widget</button><button id="pair-remove" hidden>Unlink</button><input id="pair-key" readonly hidden aria-label="Private widget key"><p id="pair-status" role="status"></p></div><div id="roster"></div></details></aside></div>
 </main>
 <main id="ph-page" hidden>
   <div class="intro"><div><h1>Team Philippines</h1><p class="muted">Philippine competition news · Dates show when reports were published</p></div></div>
@@ -143,22 +150,7 @@ const sports = {
   lol:['League of Legends','#d7c1fa'], f1:['Formula 1','#ffab91'], val:['Valorant','#f4a9bd'],
   tennis:['Tennis','#b5df84'], school:['School sports','#b1c7ff'], vgc:['Pokémon VGC','#ffcf8e']
 };
-const roster = {
-  gsw:['Golden State Warriors','nba','GSW','https://www.nba.com/warriors/schedule'],
-  tomoa:['Tomoa Narasaki','climb','TN','https://www1.ifsc-climbing.org/athlete/2276/tomoa-narasaki'],
-  japan:['Japan bouldering team','climb','JPN','https://www.worldclimbing.com/calendar'],
-  ami:['Ami Nakai','skate','AN','https://results.isu.org/results/season2627/gpf2026/'],
-  t1lol:['T1','lol','T1','https://liquipedia.net/leagueoflegends/T1'],
-  lewis:['Lewis Hamilton','f1','44','https://www.formula1.com/en/drivers/lewis-hamilton'],
-  sen:['Sentinels','val','SEN','https://www.vlr.gg/team/2/sentinels'],
-  prx:['Paper Rex','val','PRX','https://www.vlr.gg/team/624/paper-rex'],
-  t1val:['T1','val','T1','https://www.vlr.gg/team/14/t1'],
-  secret:['Team Secret','val','TS','https://www.vlr.gg/team/6199/team-secret'],
-  ateneo:['Ateneo Blue Eagles','school','ADMU','https://uaap.org/about/university','All UAAP sports'],
-  saintjude:['Saint Jude Catholic School','school','SJCS','https://www.sjcs.edu.ph/serviceunits/sports-development/','Manila varsity sports'],
-  eala:['Alex Eala','tennis','AE','https://www.tennisexplorer.com/player/eala/','Tennis · WTA singles'],
-  wolfe:['Wolfe Glick','vgc','WG','https://limitlessvgc.com/players/25/results','Pokémon VGC · WolfeyVGC']
-};
+const roster=window.SIDEBOARD_ROSTER;
 const homeGround='https://www.vlr.gg/event/3121/red-bull-home-ground-2026';
 const asian='https://www.worldclimbing.com/events/asian-games-aichi-nagoya-2026/news/today-at-the-asian-games-day-2';
 const skating=roster.ami[3];
@@ -542,11 +534,15 @@ function render(){
       }
     }
   }
-  const hasLive=visible.some(e=>liveRow(e)&&!e.retainedAt);
-  query('#feed-title').textContent=view==='result'?'Recorded results':hasLive?'Live and upcoming':'On the calendar';
+  const today=leagueDay.format(new Date());
+  const isToday=e=>liveRow(e)||(e.start?leagueDay.format(new Date(e.start)):e.date)===today||(e.date<today&&e.until>=today);
+  if(view==='upcoming')for(const e of current){
+    if(['result','upcoming'].includes(e.view)&&isToday(e)&&isFollowed(e)&&!visible.some(r=>eventKey(r)===eventKey(e)))visible.push(e);
+  }
+  query('#feed-title').textContent=view==='result'?'Recorded results':'Today';
   const order=view==='upcoming'?1:-1;
   visible.sort((a,b)=>Number(liveRow(b))-Number(liveRow(a))||order*((a.date+(a.start||'')).localeCompare(b.date+(b.start||''))));
-  const missing=activeInView.filter(id=>!visible.some(e=>e.ids.includes(id)))
+  const missing=activeInView.filter(id=>!visible.some(e=>e.view!=='result'&&e.ids.includes(id)))
     .map(id=>id==='t1lol'?'T1 (League of Legends)':id==='t1val'?'T1 (Valorant)':roster[id][0]);
   const coverage=query('#coverage');
   coverage.hidden=view!=='upcoming'||missing.length===0;
@@ -555,22 +551,35 @@ function render(){
     'No upcoming date captured for '+missing.join(', ')+'. Check the links in Following for updates.';
   query('#feed-count').textContent=visible.length+' '+(visible.length===1?'event':'events');
   const rowByKey=new Map();
-  const markup=visible.map(e=>{
+  const makeRow=e=>{
     const category=roster[e.ids[0]][1];
     const [label,color]=sports[category];
     const names=e.ids.filter(id=>followed.has(id)).map(id=>roster[id][0]).join(' / ');
     const value=liveRow(e)?e.score||e.value||'':e.start&&e.view==='upcoming'?formatManilaTime.format(new Date(e.start)):e.value;
-    const note=e.retainedAt?'Stats open':e.snapshot&&served?e.note+' · Saved snapshot':e.note;
+    const note=e.view==='upcoming'&&e.start&&Date.parse(e.start)<=Date.now()?'Scheduled · awaiting update':e.retainedAt?'Stats open':e.snapshot&&served?e.note+' · Saved snapshot':e.note;
     const dateLabel=e.date?'<time class="date" datetime="'+escapeHtml(e.start||e.date)+'"><small>'+formatMonth.format(new Date(e.date))+'</small><b>'+Number(e.date.slice(-2))+'</b><small>'+escapeHtml(e.date.slice(0,4))+'</small></time>':'<span class="date undated">Date unavailable</span>';
     const key=eventKey(e);
     const summary='<summary class="event">'+dateLabel+'<div><div class="context">'+label+' · '+names+'</div><h3>'+escapeHtml(e.title)+
       '</h3><p class="muted">'+escapeHtml(e.detail)+'</p></div><div class="outcome"><b>'+escapeHtml(value)+
       '</b><small'+(liveRow(e)&&!e.retainedAt?' class="live-pill"':'')+'>'+escapeHtml(note)+'</small><span class="sr-only">Event stats</span></div></summary>';
     return '<div style="--sport:'+color+'">'+eventDetails(key,summary,rowByKey,{...e,category})+'</div>';
-  }).join('') || '<p class="empty">'+(followed.size?'No '+(view==='upcoming'?'upcoming events':'results')+' found for your selected follows. Try another sport or open a source from Following.':'Use the switches in Manage following to add teams or athletes back to your feed.')+'</p>';
+  };
+  const oldTop=query('#upcoming-list')?.scrollTop||0;
+  const oldToday=query('#today-list')?.scrollTop||0;
+  const now=visible.filter(isToday),later=visible.filter(e=>!isToday(e));
+  const markup=view==='upcoming'?
+    '<div id="today-list" role="region" aria-label="Today" tabindex="0">'+(now.map(makeRow).join('')||'<p class="muted">No events today.</p>')+'</div>'+
+    '<h2 id="upcoming-heading">Upcoming · '+later.length+'</h2><div id="upcoming-list" role="region" aria-label="Upcoming" tabindex="0">'+(later.map(makeRow).join('')||'<p class="muted">No upcoming events for this selection.</p>')+'</div>':
+    visible.map(makeRow).join('') || '<p class="empty">'+(followed.size?'No '+(view==='upcoming'?'upcoming events':'results')+' found for your selected follows. Try another sport or open a source from Following.':'Use the switches in Manage following to add teams or athletes back to your feed.')+'</p>';
   replaceEvents(feed,markup,rowByKey);
+  if(view==='upcoming'){
+    query('#feed-count').textContent=now.length+(now.length===1?' event':' events');
+    query('#upcoming-list').scrollTop=oldTop;
+    query('#today-list').scrollTop=oldToday;
+  }
   renderSync(activeInView);
 }
+const rosterUpdates=[];
 for(const [id,[name,category,initials,url,scope]] of Object.entries(roster)){
   const [label,color]=sports[category];
   const row=document.createElement('div');
@@ -584,9 +593,11 @@ for(const [id,[name,category,initials,url,scope]] of Object.entries(roster)){
     button.setAttribute('aria-pressed',active);
     button.setAttribute('aria-label','Follow '+name+' ('+label+')');
   };
+  rosterUpdates.push(update);
   button.onclick=()=>{
     if(followed.has(id)) followed.delete(id); else followed.add(id);
     try { localStorage.setItem(followsKey,JSON.stringify([...followed])); } catch {}
+    window.dispatchEvent(new CustomEvent('sideboard-edit',{detail:id}));
     window.dispatchEvent(new Event('sideboard-follows-changed'));
     update();
     render();
@@ -856,5 +867,6 @@ if(served){
 }
 </script>
 <script src="./sideboard-web.js" defer></script>
+<script src="./widget-sync.js" defer></script>
 </body>
 </html>
