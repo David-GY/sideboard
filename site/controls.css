@@ -18,7 +18,7 @@ body {font:15px/1.5 Inter,"Segoe UI",system-ui,sans-serif}
 header {background:var(--panel)}
 .top {min-height:62px}
 .brand {display:flex;align-items:center;letter-spacing:-.045em}
-.mark {display:inline-grid;place-items:center;width:28px;height:28px;background:var(--switch);color:white;border-radius:8px;font-size:18px}
+.mark {display:block;flex:none;width:28px;height:28px}
 .site-nav a {padding-block:18px;font-size:14px;transition:color 150ms,border-color 150ms}
 .site-nav a:hover {color:var(--accent)}
 main {padding-top:32px}
