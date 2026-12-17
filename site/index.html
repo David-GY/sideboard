@@ -68,6 +68,7 @@
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
 <script src="./sideboard-config.js"></script>
+<script src="./scc.js"></script>
 <style>
 #following-menu summary{cursor:pointer;font-weight:700}
 #following-menu[open] summary{margin-bottom:10px}
@@ -297,6 +298,8 @@ const liveRow=row=>row.view==='live'||row.status==='live';
 const scheduledRow=row=>row.view==='upcoming'||row.status==='scheduled';
 const startedRow=row=>scheduledRow(row)&&Boolean(row.start)&&Date.parse(row.start)<=Date.now();
 function statsRequest(row){
+  const pair=typeof sccMatch==='function'&&sccMatch(row);
+  if(pair) return ['scc',pair];
   const key=String(row.key||'').match(/^lol:(\d+)$/);
   if(key) return ['lol',key[1]];
   const source=sourceUrl(row.url);
@@ -403,6 +406,14 @@ async function readStats(row,panel){
   try {
     const data=await entry.promise;
     if(panel.isConnected){
+      if(request[0]==='scc'&&data.count===0&&!panel.statsData?.count){
+        displayStats(panel,row,{},'Waiting for Chess.com to publish completed games. Checking every 25 seconds.');
+        return;
+      }
+      if(request[0]==='scc'&&data.count<panel.statsData?.count){
+        displayStats(panel,row,panel.statsData,'Waiting for Chess.com to catch up. Showing the last verified score.');
+        return;
+      }
       panel.statsData=data;
       displayStats(panel,eventRows.get(panel)||row,data);
     }

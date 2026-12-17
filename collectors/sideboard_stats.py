@@ -1,6 +1,6 @@
 """Read event-specific stats from Sideboard's public sports sources."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import json
 import re
 from urllib.parse import parse_qs, urlsplit
@@ -330,7 +330,58 @@ def chess(round_id):
     return result('Lichess Broadcast', sections, message=message, ttl=45)
 
 
+SCC_NAMES = {'magnuscarlsen': 'Carlsen', 'sina-movahed': 'Movahed', 'vincentkeymer': 'Keymer', 'chesswarrior7197': 'Abdusattorov', 'hikaru': 'Nakamura', 'nihalsarin': 'Sarin', 'denlaz': 'Lazavik', 'rpragchess': 'Praggnanandhaa', 'firouzja2003': 'Firouzja', 'javokhir_sindarov05': 'Sindarov', 'fabianocaruana': 'Caruana', 'hansontwitch': 'Niemann', 'gmwso': 'So', 'sibelephant': 'Artemiev', 'legendisback1': 'Erdogmus', 'fairchess_on_youtube': 'Andreikin'}
+
+
+def scc(event_id):
+    handles = event_id.split('.')
+    if len(set(handles))!=2 or not all(h in SCC_NAMES for h in handles):
+        raise ValueError('Unrecognized match')
+    names = [SCC_NAMES[h] for h in handles]
+    now = datetime.now(timezone.utc)
+    since = now-timedelta(hours=5)
+    games = {}
+    for month in sorted({t.strftime('%Y/%m') for t in (since,now)}):
+        for handle in handles:
+            try:
+                url = f'https://api.chess.com/pub/player/{handle}/games/{month}'
+                archive = json.loads(get(url))['games']
+                break
+            except (OSError,KeyError,ValueError):
+                if handle==handles[-1]:
+                    raise
+        for g in archive:
+            if g['end_time']<since.timestamp() or g['end_time']>now.timestamp() or g.get('rules')!='chess':
+                continue
+            if sorted(g[side]['username'].lower() for side in ('white','black'))==handles:
+                games[g['url']] = g
+    blocks = {'300+1':['5+1',0,0],'180+1':['3+1',0,0],'60+1':['1+1',0,0]}
+    total = [0,0]
+    count = 0
+    for g in games.values():
+        block = blocks.get(g['time_control'])
+        if not block:
+            continue
+        players = sorted([g['white'],g['black']],key=lambda p:p['username'].lower())
+        points = [int(p['result']=='win') for p in players]
+        if not any(points):
+            if '[Result "1/2-1/2"]' not in g.get('pgn',''):
+                continue
+            points = [0.5,0.5]
+        for i,point in enumerate(points):
+            block[i+1] += point
+            total[i] += point
+        count += 1
+    rows = [b if sum(b[1:]) else [b[0],'—','—'] for b in blocks.values()]
+    rows.append(['Total',*total])
+    return dict(score=f'{names[0]} {total[0]:g} – {total[1]:g} {names[1]}',count=count,
+                clock=f'{count} completed game'+('s' if count!=1 else ''),ttl=15,
+                sections=[section('Score by time control',['Clock',*names],rows)],
+                message='Based on completed Chess.com games. Checks every 25 seconds while open.')
+
+
 STATS = {
+    'scc': (r'[a-z0-9_-]{2,30}\.[a-z0-9_-]{2,30}', scc),
     'nba': (r'\d{5,12}', nba),
     'bref': (r'\d{9}[A-Z]{3}', basketball_reference),
     'uaap': (r'uaap-season-\d{1,3}-[a-z0-9-]{3,90}:\d{1,10}', uaap),
