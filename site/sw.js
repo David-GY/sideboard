@@ -1,6 +1,6 @@
-const CACHE = 'sideboard-shell-v12';
+const CACHE = 'sideboard-shell-v14';
 const scope = new URL(self.registration.scope);
-const shell = ['index.html','controls.css','sideboard-config.js','sideboard-web.js','scc.js','manifest.webmanifest','icons/icon-192.png?v=2','icons/sideboard.svg'];
+const shell = ['index.html','controls.css','sideboard-config.js','sideboard-web.js','scc.js','manifest.webmanifest','icons/icon-192.png?v=4','icons/sideboard.svg?v=4'];
 const isPage = url => url.origin===scope.origin&&url.pathname.startsWith(scope.pathname);
 
 self.addEventListener('install', event=>{
@@ -47,8 +47,8 @@ async function showWatchlistPush(message){
   await self.registration.showNotification(message.title,{
     body:message.body,
     tag:message.tag,
-    icon:new URL('icons/icon-192.png?v=2',scope).href,
-    badge:new URL('icons/badge-96.png?v=2',scope).href,
+    icon:new URL('icons/icon-192.png?v=4',scope).href,
+    badge:new URL('icons/badge-96.png?v=4',scope).href,
     data:{page:'watchlist'},
   });
 }
