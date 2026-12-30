@@ -1,0 +1,4 @@
+<resources>
+    <string name="live_leagues_name">Sideboard Live Leagues</string>
+    <string name="live_leagues_refresh">Refresh live leagues</string>
+</resources>

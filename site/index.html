@@ -119,13 +119,13 @@
   <footer>Headlines via Google News Philippines. Coverage includes individual athletes and national teams.</footer>
 </main>
 <main id="leagues-page"  hidden>
-  <div class="intro league-intro"><div><h1>Leagues</h1><p class="muted" id="live-summary" role="status">Checking live scores and schedules…</p></div><div class="order-tools"><small>Manila time</small><button id="order-open">Reorder leagues</button></div></div>
+  <div class="intro league-intro"><div><h1>Leagues</h1><p class="muted" id="live-summary" role="status">Checking live scores and schedules…</p></div><div class="order-tools"><small>Manila time</small><a href="./live-widget.html">Live widget</a><button id="order-open">Reorder leagues</button></div></div>
   <div id="league-grid" class="league-grid"></div>
   <footer>Live means the source reports play in progress. Event windows and scheduled start times come from published calendars.</footer>
 </main>
 <dialog id="order-dialog" aria-labelledby="order-title">
   <div><h2 id="order-title">Reorder leagues</h2>
-    <p class="muted">Drag a handle or use the arrows. Your order stays fixed on this device, even when games go live.</p></div>
+    <p class="muted">Drag a handle or use the arrows. Live leagues always come first. Your saved order breaks ties.</p></div>
   <ol id="order-list"></ol>
   <div class="order-actions"><button id="order-reset">Reset to live first</button><button id="order-cancel">Cancel</button><button id="order-save">Save</button></div>
   <div class="sr-only" role="status" id="order-status"></div>
@@ -144,6 +144,7 @@
   </div>
   <p id="alert-status" role="status"></p>
 </dialog>
+<script src="./league-priority.js"></script>
 <script>
 const sports = {
   nba:['NBA','#f1c781'], climb:['Bouldering','#a8e1b0'], skate:['Figure skating','#9dddf7'],
@@ -750,7 +751,6 @@ function renderLeagues(){
     const live=[]; const schedule=[];
     const seen=new Set();
     for(const source of sources){
-      if(id==='chess'&&!source.source.startsWith('Chess.com')) continue;
       if(source.key==='league:uaap-live'&&config.feeds&&!source.progress) continue;
       for(const row of source.events||[]){
         const key=eventKey(row);
@@ -783,14 +783,15 @@ function renderLeagues(){
       canVerify?(id==='uaap'?'No live game reported by the basketball scoreboard.':'Nothing live reported by the connected source.'):
       'Live status is unavailable.';
     return {id,label,color,url,live,schedule:upcoming,retained,status};
-  }).sort((a,b)=>leagueOrder?leagueOrder.indexOf(a.id)-leagueOrder.indexOf(b.id):Number(b.live.length>0)-Number(a.live.length>0));
+  });
+  const ordered=window.SIDEBOARD_LEAGUE_PRIORITY.orderLeagues(groups,leagueOrder,leagueIds);
   const total=groups.reduce((sum,group)=>sum+group.live.length,0);
   const loading=served&&(connection==='checking'||feeds.some(source=>source.loading));
   query('#live-summary').textContent=total?(total===1?'1 event live':total+' events live')+(loading?' · Checking more sources':''):
     loading?'Checking live scores and schedules…':!served?'Open Start Sideboard.cmd for live updates.':
     connection==='offline'?'The local update service is unavailable.':'No confirmed live events in the feeds checked.';
   const rowByKey=new Map();
-  const markup=groups.map(({id,label,color,url,live,schedule,retained,status})=>{
+  const markup=ordered.map(({id,label,color,url,live,schedule,retained,status})=>{
     const section='league-'+id;
     const preview=schedule.slice(0,2);
     const more=schedule.slice(2);

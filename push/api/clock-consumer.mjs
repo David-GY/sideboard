@@ -9,10 +9,10 @@ async function collect(slot,state){
     body:JSON.stringify(state),signal:AbortSignal.timeout(38000),
   });
   if(!response.ok) throw Error('Source collector returned '+response.status);
-  const {feeds,upcoming,generatedAt,delivered}=await response.json();
+  const {feeds,upcoming,generatedAt,delivered,liveLeagues}=await response.json();
   for(const [key,isLeague] of [['watchlist',false],['leagues',true]]){
     await cache.set('feed:'+key,{generatedAt,feeds:Object.values(feeds).filter(
-      row=>row.key.startsWith('league:')===isLeague)},{ttl});
+      row=>row.key.startsWith('league:')===isLeague),...(isLeague?{liveLeagues}: {})},{ttl});
   }
   // Save the fetched data before requesting delivery so a push outage
   // leaves fresh schedules visible and alerts eligible for retry.

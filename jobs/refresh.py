@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'collectors'))
 from sideboard_server import FEEDS, PHT
+from sideboard_widget import live_leagues
 
 FOLLOW_LABELS = {
     'gsw':'Warriors','tomoa':'Tomoa Narasaki','japan':'Japan bouldering','ami':'Ami Nakai',
@@ -182,7 +183,8 @@ def main():
         delivered.update((item['id'],now.isoformat()) for item in alerts[:50])
     for filename,league in [('watchlist.json',False),('leagues.json',True)]:
         write(state/filename,{'generatedAt':now.isoformat(),
-                              'feeds':[v for k,v in feeds.items() if k.startswith('league:')==league]})
+                              'feeds':[v for k,v in feeds.items() if k.startswith('league:')==league],
+                              **({'liveLeagues':live_leagues(feeds.values(),now)} if league else {})})
     write(state/'source-state.json',feeds)
     write(state/'alert-state.json',delivered)
     if not dispatched:

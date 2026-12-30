@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from jobs.refresh import candidates, PHT, refresh, timestamp
+from sideboard_widget import live_leagues
 
 class handler(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -28,6 +29,7 @@ class handler(BaseHTTPRequestHandler):
                          if now-timestamp(value)<timedelta(days=30)}
             result = {
                 'feeds':sources,
+                'liveLeagues':live_leagues(sources.values(),now),
                 'generatedAt':now.isoformat(),
                 'upcoming':candidates(sources,now,delivered)[:50],
                 'delivered':delivered,

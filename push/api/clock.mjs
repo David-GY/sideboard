@@ -1,4 +1,4 @@
-import { authorized,cache,enqueue,nowSlot } from '../lib/clock.mjs';
+import { authorized,cache,enqueue,nowSlot,github } from '../lib/clock.mjs';
 
 export default async function handler(req,res){
   res.setHeader('Cache-Control','no-store');
@@ -17,6 +17,12 @@ export default async function handler(req,res){
   }
   if(req.method!=='GET') return res.status(405).end();
   if(action==='health') return res.json(await cache.get('status')||{});
+  if(action==='widget'){
+    const published=await github('leagues.json');
+    const cached=await cache.get('feed:leagues');
+    const data=[published,cached].filter(d=>Array.isArray(d?.liveLeagues)).sort((a,b)=>Date.parse(b.generatedAt)-Date.parse(a.generatedAt))[0];
+    return data?res.json({generatedAt:data.generatedAt,liveLeagues:data.liveLeagues}):res.status(404).end();
+  }
   if(!['watchlist','leagues'].includes(action)) return res.status(404).end();
   const data=await cache.get('feed:'+action);
   return data?res.json(data):res.status(404).end();
