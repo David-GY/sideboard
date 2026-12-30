@@ -3,11 +3,14 @@ import argparse
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import mimetypes
+from urllib.parse import unquote, urlsplit
 from pathlib import Path
 import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from sideboard_widget import live_leagues
 from sideboard_ph import eala, reports
 from sideboard_f1 import f1_sessions, sprint_qualifying
 from sideboard_japan import japan_bouldering, japan_skating
@@ -16,7 +19,7 @@ from sideboard_sources import (
     t1_lol, climb_profile, climb_schedule, ami_skating,
 )
 from sideboard_leagues import (
-    ateneo_schedule, ateneo_scores, boulder_broadcast, boulder_calendar, chess_live, chess_online, geoguessr_live,
+    ateneo_schedule, ateneo_scores, boulder_broadcast, boulder_calendar, chess_live, chess_online, chess_lichess, geoguessr_live,
     lol_live, nba_live, saint_jude_wncaa, skating_women, uaap_calendar, uaap_live, valorant_live, women_skating_broadcast,
 )
 from sideboard_competitions import (
@@ -26,7 +29,8 @@ from sideboard_competitions import (
 
 BASE = Path(__file__).resolve().parent
 CACHE = BASE.parent / 'work' / 'sideboard-feeds.json'
-PAGE = BASE / 'sideboard.html'
+SITE = BASE.parent / 'site'
+PAGE = SITE / 'index.html'
 MINUTE = timedelta(minutes=1)
 
 FEEDS = {
@@ -52,6 +56,7 @@ FEEDS = {
     'league:climb-stream': ('World Climbing official broadcasts', ['climb'], boulder_broadcast, 5, ('live',)),
     'league:skate': ('ISU', ['skate'], skating_women, 15, ('scheduled',)),
     'league:skate-stream': ('ISU official broadcasts', ['skate'], women_skating_broadcast, 5, ('live',)),
+    'league:chess-lichess': ('Lichess broadcast rounds', ['chess'], chess_lichess, 2, ('live','scheduled')),
     'league:chess-stream': ('Chess.com official broadcast', ['chess'], chess_live, 5, ('live',)),
     'league:chess-calendar': ('Chess.com broadcast schedule', ['chess'], chess_online, 15, ('scheduled',)),
     'league:lol-lck': ('LoL Esports', ['lol'], lol_live, 2, ('live','scheduled')),
@@ -149,20 +154,33 @@ class FeedCache:
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split('?',1)[0]
-        if path in ('/','/sideboard.html','/leagues','/leagues/'):
+        if path in ('/leagues','/leagues/','/sideboard.html'):
+            self.send_response(302)
+            self.send_header('Location','/?page=leagues' if path.startswith('/leagues') else '/')
+            self.end_headers()
+            return
+        if path=='/':
             body = PAGE.read_bytes()
             media = 'text/html; charset=utf-8'
         elif path in ('/api/feeds','/api/leagues'):
-            body = json.dumps(self.server.cache.snapshot(datetime.now(PHT),path=='/api/leagues'),
-                              ensure_ascii=False).encode('utf-8')
+            now = datetime.now(PHT)
+            snapshot = self.server.cache.snapshot(now,path=='/api/leagues')
+            if path=='/api/leagues':
+                snapshot['liveLeagues'] = live_leagues(snapshot['feeds'],now)
+            body = json.dumps(snapshot,ensure_ascii=False).encode('utf-8')
             media = 'application/json; charset=utf-8'
         elif path=='/favicon.ico':
             self.send_response(204)
             self.end_headers()
             return
         else:
-            self.send_error(404)
-            return
+            # Serve only files inside the bundled site, never arbitrary paths.
+            asset = (SITE / unquote(path).lstrip('/')).resolve()
+            if not asset.is_relative_to(SITE.resolve()) or not asset.is_file():
+                self.send_error(404)
+                return
+            body = asset.read_bytes()
+            media = mimetypes.guess_type(asset.name)[0] or 'application/octet-stream'
         self.send_response(200)
         self.send_header('Content-Type',media)
         self.send_header('Content-Length',str(len(body)))

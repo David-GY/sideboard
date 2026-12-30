@@ -1,0 +1,9 @@
+plugins {
+    id 'com.android.library' version '8.7.3'
+}
+
+android {
+    namespace 'dev.sideboard.liveleagues'
+    compileSdk 35
+    defaultConfig { minSdk 26 }
+}

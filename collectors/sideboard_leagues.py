@@ -6,7 +6,7 @@ import re
 from urllib.parse import urljoin, urlsplit
 
 from sideboard_sources import (
-    CLIMB, ISU, PHT, RIOT_LEAGUES, SKATE_EVENT_PATH, SKATE_SITE, VLR, card, get, grade, html,
+    CLIMB, ISU, PHT, Document, RIOT_LEAGUES, SKATE_EVENT_PATH, SKATE_SITE, VLR, card, get, grade, html,
     link, match_text, next_stream, records_with, riot, stamp, ua_clock, vlr_list_time, vlr_match,
 )
 
@@ -186,30 +186,90 @@ def chess_online(now):
         rows[name,when] = event('scheduled',name,'Chess.com broadcast schedule',ONLINE_CHESS,start=start)
     return visible(rows.values(),now,16)
 
+def chess_lichess(now):
+    # Lichess exposes explicit round state, unlike a channel's live-video badge.
+    # Recheck the tour's finished flag: the top feed can briefly retain a final.
+    data = json.loads(get('https://lichess.org/api/broadcast/top'))
+    if not isinstance(data.get('active'), list):
+        raise ValueError('Lichess broadcast listing unavailable')
+    selected = []
+    for item in data['active'] + data.get('upcoming', []):
+        if not isinstance(item, dict):
+            continue
+        tour, rnd = item.get('tour') or {}, item.get('round') or {}
+        if FEATURED_CHESS.search(tour.get('name', '')) and tour.get('id') and rnd.get('id'):
+            selected.append((tour, rnd))
+
+    def read(pair):
+        tour, current = pair
+        detail = json.loads(get('https://lichess.org/api/broadcast/'+tour['id']))
+        rounds = detail.get('rounds')
+        if not isinstance(rounds, list):
+            raise ValueError('Lichess round list unavailable')
+        out = []
+        for rnd in rounds:
+            ms = rnd.get('startsAt')
+            if not isinstance(ms, (int, float)) or rnd.get('finished') or rnd.get('finishedAt'):
+                continue
+            start = datetime.fromtimestamp(ms/1000, PHT)
+            # A top-feed ongoing flag is required; elapsed time alone is not live.
+            live = (rnd.get('id')==current.get('id') and current.get('ongoing') is True
+                    and timedelta(minutes=-5)<=now-start<=timedelta(hours=8))
+            if not live and start<=now:
+                continue
+            url = rnd.get('url') or tour.get('url')
+            if not url or not url.startswith('https://lichess.org/broadcast/'):
+                continue
+            row = event('live' if live else 'scheduled',tour['name']+' · '+rnd.get('name','Round'),
+                        'Lichess broadcast · '+('live round' if live else 'scheduled round'),url,start=start)
+            row['key'] = 'chess:'+str(rnd['id'])
+            out.append(row)
+        return out
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows = [row for batch in pool.map(read,selected[:20]) for row in batch]
+    return visible(rows,now,16)
+
+
+def geo_schedule(raw, region, url, now):
+    # The official regional pages publish semantic <time> elements. Their older
+    # hydration format is no longer present; do not treat a start time as live.
+    doc = Document(raw).root
+    sections = [n for n in doc.find('section') if n.attrs.get('aria-label')=='Match day']
+    if not sections:
+        raise ValueError('GeoGuessr regional match schedule unavailable')
+    rows = {}
+    label = {'apac':'APAC','emea':'EMEA','americas':'Americas'}[region]
+    for section in sections:
+        for match in section.find('li'):
+            times = [t.attrs.get('datetime') for t in match.find('time') if t.attrs.get('datetime')]
+            if not times:
+                continue
+            start = stamp(times[0])
+            # Only an explicit source live marker qualifies as live.
+            live = any(n.attrs.get('data-status','').lower()=='live' or
+                       n.attrs.get('aria-label','').lower() in ('live','live now')
+                       for n in [match,*match.find()])
+            if live and not timedelta(minutes=-5)<=now-start<=timedelta(hours=5):
+                live = False
+            if not live and start<=now:
+                continue
+            row = event('live' if live else 'scheduled','World League · '+label,
+                        'Official GeoGuessr regional schedule',url,start=start)
+            # Multiple matches can share a time. Show one regional session.
+            row['key'] = 'geo:'+region+':'+start.isoformat()
+            rows[row['key']] = row
+    return list(rows.values())
+
+
 def geoguessr_live(now):
-    # The public page embeds match records for the official World League.
-    # Read data fields only; never execute the hydration script.
     def region(name):
-        url = GEO if name=='Apac' else GEO+'?region='+name
-        raw = get(url)
-        rows = []
-        for match in re.finditer(r'\{id:"[0-9a-f-]+",stageId:"[0-9a-f-]+",section:[^{}]*?startDate:"([^"]+)"[^{}]*?isDone:(![01]),isWalkover:(![01]),hasStarted:(![01]),region:"([^"]+)"\}',raw):
-            start = stamp(match[1])
-            if match[2]!='!1' or match[3]!='!1':
-                continue
-            state = 'live' if match[4]=='!0' and -timedelta(minutes=30)<=now-start<=timedelta(hours=5) else 'scheduled'
-            if state=='scheduled' and start<now:
-                continue
-            label = {'Apac':'APAC','Emea':'EMEA','Americas':'Americas'}.get(match[5],match[5])
-            rows.append(event(state,'World League · '+label,'Official GeoGuessr competition',url,start=start))
-        recognized = bool(re.search(r'startDate:"20\d{2}-.*?hasStarted:',raw))
-        return recognized, rows
-    recognized, rows = region('Apac')
-    if not recognized:
-        raise ValueError('GeoGuessr official match schedule unavailable')
-    # The official page includes records for all published regions.
-    unique = {(r['title'],r['start'],r['status']):r for r in rows}
-    return visible(unique.values(),now,8)
+        url = GEO+'/'+name
+        return geo_schedule(get(url),name,url,now)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        rows = [row for batch in pool.map(region,('apac','emea','americas')) for row in batch]
+    return visible(rows,now,24)
+
 
 def boulder_calendar(now):
     url = CLIMB+'/'
